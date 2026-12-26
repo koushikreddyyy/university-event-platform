@@ -1,8 +1,10 @@
+const http = require('http');
 const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const mongoose = require('mongoose');
+const { Server } = require('socket.io');
 
 const connectDB = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
@@ -17,7 +19,7 @@ dotenv.config();
 
 const app = express();
 
-// Connect to MongoDB (non-blocking fallback when offline)
+// Connect to MongoDB
 connectDB();
 
 // Middleware
@@ -37,32 +39,6 @@ app.get('/api/health', (req, res) => {
     message: 'UniEvent Hub API is running',
     databaseConnected: mongoose.connection.readyState === 1,
   });
-});
-
-// Fail fast with graceful responses when MongoDB is offline
-app.use('/api', (req, res, next) => {
-  if (mongoose.connection.readyState !== 1) {
-    if (req.method === 'GET') {
-      console.warn('[AI Studio] Database offline — returning mock empty response for', req.originalUrl);
-      return res.json({
-        success: true,
-        count: 0,
-        events: [],
-        users: [],
-        organizers: [],
-        achievements: [],
-        registrations: [],
-        policies: [],
-        feedback: [],
-        stats: {},
-      });
-    }
-    return res.status(503).json({
-      success: false,
-      message: 'Service temporarily unavailable (database offline)',
-    });
-  }
-  next();
 });
 
 app.use('/api/auth', authRoutes);
@@ -103,7 +79,21 @@ app.get('/{*splat}', (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
+const server = http.createServer(app);
+const io = new Server(server, {
+  cors: {
+    origin: true,
+    credentials: true,
+  },
+});
 
-app.listen(PORT, '0.0.0.0', () => {
+io.on('connection', (socket) => {
+  io.emit('activeUsers', io.engine.clientsCount);
+  socket.on('disconnect', () => {
+    io.emit('activeUsers', io.engine.clientsCount);
+  });
+});
+
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`UniEvent Hub server running on http://0.0.0.0:${PORT}`);
 });

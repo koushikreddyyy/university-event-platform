@@ -9,6 +9,8 @@ const {
   getEventRegistrations,
 } = require('../controllers/registrationController');
 
+const { submitFeedback } = require('../controllers/feedbackController');
+
 const router = express.Router();
 
 
@@ -53,6 +55,16 @@ router.get(
   '/event/:eventId',
   protect,
   getEventRegistrations
+);
+
+// ============================================================
+// EVENT FEEDBACK
+// ============================================================
+
+router.post(
+  '/:registrationId/feedback',
+  protect,
+  submitFeedback
 );
 
 

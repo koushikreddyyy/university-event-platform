@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -161,10 +161,6 @@ export default function OrganizerDashboard() {
      FETCH EVENTS
   ======================================================= */
 
-  useEffect(() => {
-    fetchEvents();
-  }, []);
-
   const fetchEvents = async () => {
     try {
       const res = await api.get('/events/my-events');
@@ -178,6 +174,26 @@ export default function OrganizerDashboard() {
       setEvents([]);
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    api
+      .get('/events/my-events')
+      .then((res) => {
+        if (!active) return;
+        setEvents(
+          Array.isArray(res.data?.events)
+            ? res.data.events.map(normalizeEvent)
+            : []
+        );
+      })
+      .catch(() => {
+        if (active) setEvents([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   /* =======================================================
      FETCH REGISTRATIONS

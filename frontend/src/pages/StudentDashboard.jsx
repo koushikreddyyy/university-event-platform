@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
@@ -115,9 +115,15 @@ export default function StudentDashboard() {
     group2Certificates: 0,
     group3Certificates: 0,
     semesterMaxCredits: 25,
-    academicCredits: 19,
+    ueLimit: 19,
+    eeLimit: 6,
+    earnedUECredits: 0,
+    earnedEECredits: 0,
     earnedEventCredits: 0,
-    remainingEventCredits: 6,
+    remainingUECredits: 19,
+    remainingEECredits: 6,
+    remainingEventCredits: 25,
+    availablePolicies: [],
     semester: 'Current Semester',
     limitReached: false,
   });
@@ -216,13 +222,6 @@ const [achievementForm, setAchievementForm] = useState({
      Fetch data
   ------------------------------------------------------- */
 
-  useEffect(() => {
-    fetchEvents();
-    fetchMyRegistrations();
-    fetchPerformance();
-    fetchAchievements();
-  }, []);
-
   const fetchEvents = async () => {
     try {
       // Only administrator-approved events are visible to students.
@@ -285,9 +284,12 @@ const [achievementForm, setAchievementForm] = useState({
      Performance and achievement data
   ------------------------------------------------------- */
 
-  const fetchPerformance = async () => {
+  const fetchPerformance = async (selectedSem) => {
     try {
-      const res = await api.get('/students/performance');
+      const url = selectedSem
+        ? `/students/performance?semester=${encodeURIComponent(selectedSem)}`
+        : '/students/performance';
+      const res = await api.get(url);
       const data = res.data || {};
       const credits = data.credits || {};
       const certificates = data.certificates || {};
@@ -302,9 +304,17 @@ const [achievementForm, setAchievementForm] = useState({
         group3Certificates: Number(certificates['Group 3'] || 0),
         semester: policy.semester || prev.semester,
         semesterMaxCredits: Number(policy.maxCredits ?? prev.semesterMaxCredits),
-        academicCredits: Number(policy.academicCredits ?? prev.academicCredits),
+        ueLimit: Number(policy.ueLimit ?? prev.ueLimit),
+        eeLimit: Number(policy.eeLimit ?? prev.eeLimit),
+        earnedUECredits: Number(policy.earnedUECredits ?? credits.totalUECredits ?? 0),
+        earnedEECredits: Number(policy.earnedEECredits ?? credits.totalEECredits ?? 0),
         earnedEventCredits: Number(policy.earnedEventCredits ?? credits.totalCredits ?? 0),
-        remainingEventCredits: Number(policy.remainingEventCredits ?? Math.max(0, Number(policy.maxCredits ?? prev.semesterMaxCredits) - Number(policy.academicCredits ?? prev.academicCredits) - Number(credits.totalCredits || 0))),
+        remainingUECredits: Number(policy.remainingUECredits ?? Math.max(0, Number(policy.ueLimit ?? prev.ueLimit) - Number(policy.earnedUECredits ?? 0))),
+        remainingEECredits: Number(policy.remainingEECredits ?? Math.max(0, Number(policy.eeLimit ?? prev.eeLimit) - Number(policy.earnedEECredits ?? 0))),
+        remainingEventCredits: Number(policy.remainingEventCredits ?? Math.max(0, Number(policy.maxCredits ?? prev.semesterMaxCredits) - Number(policy.earnedEventCredits ?? credits.totalCredits ?? 0))),
+        availablePolicies: Array.isArray(policy.availablePolicies)
+          ? policy.availablePolicies
+          : prev.availablePolicies,
         limitReached: Boolean(policy.limitReached),
       }));
     } catch (error) {
@@ -332,6 +342,17 @@ const [achievementForm, setAchievementForm] = useState({
       console.error('Failed to fetch student achievements:', error);
     }
   };
+
+  useEffect(() => {
+    const loadInitial = () => {
+      fetchEvents();
+      fetchMyRegistrations();
+      fetchPerformance();
+      fetchAchievements();
+    };
+    loadInitial();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* -------------------------------------------------------
      Registration
@@ -608,23 +629,17 @@ const submitEventCompletion = async (e) => {
   const totalCredits =
     totalUECredits + totalEECredits;
 
-  // Remaining event-credit allowance follows the admin-configured policy.
-  // Semester progress includes academic credits plus verified event credits.
+  // Remaining credit allowances follow the admin-configured semester policy.
+  const semesterMaxCredits = Number(performance.semesterMaxCredits || 25);
+  const semesterCreditsUsed = Number(
+    performance.earnedEventCredits ?? totalCredits
+  );
   const remainingCredits = Math.max(
     0,
     Number(
       performance.remainingEventCredits ??
-        performance.semesterMaxCredits -
-          performance.academicCredits -
-          totalCredits
+        semesterMaxCredits - semesterCreditsUsed
     )
-  );
-
-  const semesterCreditsUsed =
-    Number(performance.academicCredits || 0) + totalCredits;
-
-  const semesterMaxCredits = Number(
-    performance.semesterMaxCredits || 25
   );
 
   /* -------------------------------------------------------
@@ -1802,8 +1817,10 @@ const submitEventCompletion = async (e) => {
               <div
                 style={{
                   display: 'flex',
-                  justifyContent:
-                    'space-between',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                  flexWrap: 'wrap',
                   marginBottom: 10,
                 }}
               >
@@ -1813,17 +1830,40 @@ const submitEventCompletion = async (e) => {
                     fontWeight: 600,
                   }}
                 >
-                  Semester Credit Progress
+                  Semester Credit Progress ({performance.semester})
                 </span>
 
-                <span
-                  style={{
-                    color: '#888',
-                    fontSize: 13,
-                  }}
-                >
-                  {semesterCreditsUsed} / {semesterMaxCredits}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  {performance.availablePolicies?.length > 1 && (
+                    <select
+                      value={performance.semester}
+                      onChange={(e) => fetchPerformance(e.target.value)}
+                      style={{
+                        background: '#0d0d0d',
+                        color: '#fff',
+                        border: '1px solid #2d2d2d',
+                        borderRadius: 8,
+                        padding: '4px 10px',
+                        fontSize: 12,
+                      }}
+                    >
+                      {performance.availablePolicies.map((p) => (
+                        <option key={p.semester} value={p.semester}>
+                          {p.semester}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <span
+                    style={{
+                      color: '#888',
+                      fontSize: 13,
+                    }}
+                  >
+                    {semesterCreditsUsed} / {semesterMaxCredits}
+                  </span>
+                </div>
               </div>
 
               <div
@@ -1838,22 +1878,21 @@ const submitEventCompletion = async (e) => {
                   style={{
                     width: `${Math.min(
                       100,
-                      (semesterCreditsUsed /
-                        semesterMaxCredits) *
-                        100
+                      semesterMaxCredits > 0
+                        ? (semesterCreditsUsed / semesterMaxCredits) * 100
+                        : 0
                     )}%`,
                     height: '100%',
                     background:
                       'linear-gradient(90deg,#3b82f6,#8b5cf6)',
                     borderRadius: 20,
-                    transition:
-                      'width 0.5s ease',
+                    transition: 'width 0.5s ease',
                   }}
                 />
               </div>
 
               <p style={{ color: '#888', fontSize: 12, marginTop: 10 }}>
-                Academic credits: {performance.academicCredits} • Verified event credits: {totalCredits} • Remaining event-credit allowance: {remainingCredits}
+                UE: {performance.earnedUECredits} / {performance.ueLimit} • EE: {performance.earnedEECredits} / {performance.eeLimit} • Remaining total allowance: {remainingCredits}
               </p>
 
               {semesterCreditsUsed > semesterMaxCredits && (

@@ -1,3 +1,4 @@
+const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Event = require('../models/Event');
 const Achievement = require('../models/Achievement');
@@ -505,6 +506,19 @@ const verifyAchievement = async (req, res) => {
     return res.status(200).json(result);
 
   } catch (error) {
+    // Provide a clear, actionable message if MongoDB is standalone (no replica set).
+    if (
+      error &&
+      (error.code === 20 ||
+        (error.message && error.message.toLowerCase().includes('replica set')))
+    ) {
+      return res.status(503).json({
+        success: false,
+        message:
+          'Achievement approval transactions require MongoDB Atlas or a replica set.',
+      });
+    }
+
     console.error('Achievement verification error:', error);
 
     return res.status(error.statusCode || 500).json({
@@ -708,13 +722,15 @@ const createUser = async (req, res) => {
       });
     }
 
+    const hashedPassword = await bcrypt.hash(password, 10);
+
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       universityId: normalizedUniversityId,
       department: department.trim(),
       phone: phone.trim(),
-      password,
+      password: hashedPassword,
       role: role || 'student',
       organization: organization?.trim() || '',
       designation: designation?.trim() || '',
@@ -1131,6 +1147,78 @@ if (aiWorkshopCount !== 1 || eventhackCount !== 1) {
     });
   }
 };
+// ============================================================
+// ADMIN: EXPORT EVENTS CSV
+// ============================================================
+
+const escapeCsvCell = (value) => {
+  const str = String(value ?? '');
+  const neutralized = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${neutralized.replace(/"/g, '""')}"`;
+};
+
+const exportCSV = async (req, res) => {
+  try {
+    const events = await Event.find({})
+      .populate('organizer', 'name email organization')
+      .sort({ createdAt: -1 });
+
+    const headers = [
+      'Title',
+      'Type',
+      'Organization',
+      'Organizer Name',
+      'Semester',
+      'Date',
+      'Venue',
+      'Status',
+      'Capacity',
+      'Vacancies',
+      'UE Credits',
+      'EE Credits',
+      'Certificate Group',
+      'Fee',
+    ];
+
+    const rows = [
+      headers.map(escapeCsvCell).join(','),
+      ...events.map((event) =>
+        [
+          event.title,
+          event.eventType,
+          event.organization,
+          event.organizer?.name || '',
+          event.semester,
+          event.date ? new Date(event.date).toISOString().split('T')[0] : '',
+          event.venue,
+          event.status,
+          event.capacity,
+          event.vacancies,
+          event.ueCredits,
+          event.eeCredits,
+          event.certificateGroup,
+          event.fee,
+        ]
+          .map(escapeCsvCell)
+          .join(',')
+      ),
+    ];
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader(
+      'Content-Disposition',
+      'attachment; filename="unievent-hub-data.csv"'
+    );
+    return res.status(200).send(rows.join('\n'));
+  } catch (error) {
+    console.error('Export CSV error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to export CSV data',
+    });
+  }
+};
+
 module.exports = {
   getPendingOrganizers,
   verifyOrganizer,
@@ -1147,5 +1235,6 @@ module.exports = {
   deleteUser,
   getDashboardStats,
   getAllEvents,
+  exportCSV,
   migrateExistingData,
 };

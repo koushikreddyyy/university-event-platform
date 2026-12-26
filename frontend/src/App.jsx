@@ -1,10 +1,4 @@
-import { useState, useEffect } from 'react';
-import {
-  BrowserRouter as Router,
-  Routes,
-  Route,
-  Navigate
-} from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { Toaster } from 'react-hot-toast';
 
 import Landing from './pages/Landing';
@@ -31,27 +25,16 @@ const PrivateRoute = ({ children, roles }) => {
 };
 
 function App() {
-  const [ready, setReady] = useState(false);
+  const token = localStorage.getItem('token');
+  const user = localStorage.getItem('user');
 
-  useEffect(() => {
-    // Check stored login information when the application starts
-    const token = localStorage.getItem('token');
-    const user = localStorage.getItem('user');
-
-    if (token && user) {
-      try {
-        JSON.parse(user);
-      } catch {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
-      }
+  if (token && user) {
+    try {
+      JSON.parse(user);
+    } catch {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
     }
-
-    setReady(true);
-  }, []);
-
-  if (!ready) {
-    return null;
   }
 
   return (

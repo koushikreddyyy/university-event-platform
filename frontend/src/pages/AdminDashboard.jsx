@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -36,12 +36,6 @@ const EVENT_TYPES = [
   'Other',
 ];
 
-const CERTIFICATE_GROUPS = [
-  'Group 1',
-  'Group 2',
-  'Group 3',
-];
-
 const emptyPolicy = {
   semester: '4th Semester',
   maxCredits: 25,
@@ -77,6 +71,7 @@ export default function AdminDashboard() {
     role: 'student',
     department: '',
     universityId: '',
+    phone: '',
   });
 
   const [search, setSearch] = useState('');
@@ -84,38 +79,10 @@ export default function AdminDashboard() {
   const [eventFilter, setEventFilter] = useState('All');
 
   const [policy, setPolicy] = useState(emptyPolicy);
+  const [policies, setPolicies] = useState([]);
   const [savingPolicy, setSavingPolicy] = useState(false);
-
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetchAllData();
-
-    const socket = io(SOCKET_BASE_URL);
-
-    socket.on('activeUsers', (count) => {
-      setActiveUsers(count);
-    });
-
-    return () => socket.disconnect();
-  }, []);
-
-  const fetchAllData = async () => {
-    setLoading(true);
-
-    await Promise.all([
-      fetchStats(),
-      fetchUsers(),
-      fetchEvents(),
-      fetchFeedback(),
-      fetchAchievements(),
-      fetchPolicy(),
-      fetchPendingOrganizers(),
-      fetchPendingEvents(),
-    ]);
-
-    setLoading(false);
-  };
+  const [rejectingAchievement, setRejectingAchievement] = useState(null);
+  const [rejectionReason, setRejectionReason] = useState('');
 
   const fetchStats = async () => {
     try {
@@ -201,10 +168,6 @@ const fetchEvents = async () => {
     }
   };
 
-  /*
-   * These endpoints will be implemented in the backend later.
-   * Keeping them here allows the frontend structure to be ready.
-   */
   const fetchAchievements = async () => {
     try {
       const res = await api.get('/admin/achievements');
@@ -225,26 +188,55 @@ const fetchPolicy = async () => {
   try {
     const res = await api.get('/admin/credit-policy');
 
-    const policies = Array.isArray(res.data?.policies)
+    const policyList = Array.isArray(res.data?.policies)
       ? res.data.policies
       : [];
 
-    if (policies.length > 0) {
+    setPolicies(policyList);
+
+    if (policyList.length > 0) {
       const existingPolicy =
-        policies.find((p) => p.semester === '4th Semester') ||
-        policies[0];
+        policyList.find((p) => p.semester === policy.semester) ||
+        policyList.find((p) => p.semester === '4th Semester') ||
+        policyList[0];
 
       setPolicy({
         semester: existingPolicy.semester,
-        maxCredits: existingPolicy.maxCredits,
-        ueLimit: existingPolicy.ueLimit,
-        eeLimit: existingPolicy.eeLimit,
+        maxCredits: Number(existingPolicy.maxCredits ?? 0),
+        ueLimit: Number(existingPolicy.ueLimit ?? 0),
+        eeLimit: Number(existingPolicy.eeLimit ?? 0),
       });
     }
   } catch (err) {
     console.error('Failed to fetch credit policies:', err);
   }
 };
+
+  useEffect(() => {
+    const loadAll = async () => {
+      await Promise.all([
+        fetchStats(),
+        fetchUsers(),
+        fetchEvents(),
+        fetchFeedback(),
+        fetchAchievements(),
+        fetchPolicy(),
+        fetchPendingOrganizers(),
+        fetchPendingEvents(),
+      ]);
+    };
+
+    loadAll();
+
+    const socket = io(SOCKET_BASE_URL);
+
+    socket.on('activeUsers', (count) => {
+      setActiveUsers(count);
+    });
+
+    return () => socket.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleUserSubmit = async (e) => {
     e.preventDefault();
@@ -270,6 +262,7 @@ const fetchPolicy = async () => {
         role: 'student',
         department: '',
         universityId: '',
+        phone: '',
       });
     } catch (err) {
       toast.error(
@@ -425,11 +418,18 @@ const fetchPolicy = async () => {
     }
   };
 
-  const verifyAchievement = async (id, status) => {
+  const verifyAchievement = async (id, status, reason = '') => {
     try {
-      await api.put(`/admin/achievements/${id}`, {
-        status,
-      });
+      const payload = { status };
+      if (status === 'rejected') {
+        if (!reason.trim()) {
+          toast.error('Please enter a rejection reason');
+          return;
+        }
+        payload.rejectionReason = reason.trim();
+      }
+
+      await api.put(`/admin/achievements/${id}`, payload);
 
       toast.success(
         status === 'approved'
@@ -437,24 +437,49 @@ const fetchPolicy = async () => {
           : 'Achievement rejected'
       );
 
+      setRejectingAchievement(null);
+      setRejectionReason('');
       fetchAchievements();
-    } catch {
-      toast.error('Failed to update achievement');
+      fetchStats();
+    } catch (err) {
+      toast.error(
+        err.response?.data?.message || 'Failed to update achievement'
+      );
     }
   };
 
   const savePolicy = async (e) => {
     e.preventDefault();
 
+    const maxCredits = Number(policy.maxCredits);
+    const ueLimit = Number(policy.ueLimit);
+    const eeLimit = Number(policy.eeLimit);
+
+    if (!policy.semester.trim()) {
+      toast.error('Please enter a semester name');
+      return;
+    }
+
+    if (ueLimit + eeLimit > maxCredits) {
+      toast.error('Combined UE and EE limits cannot exceed maximum credits');
+      return;
+    }
+
     setSavingPolicy(true);
 
     try {
-      await api.put('/admin/credit-policy', policy);
+      await api.put('/admin/credit-policy', {
+        semester: policy.semester.trim(),
+        maxCredits,
+        ueLimit,
+        eeLimit,
+      });
 
       toast.success('Credit policy saved');
-    } catch {
+      await fetchPolicy();
+    } catch (err) {
       toast.error(
-        'Credit policy API is not available yet'
+        err.response?.data?.message || 'Failed to save credit policy'
       );
     } finally {
       setSavingPolicy(false);
@@ -1438,8 +1463,17 @@ const fetchPolicy = async () => {
               <motion.button
                 whileHover={{ scale: 1.05 }}
                 onClick={() => {
-                  setShowUserForm(true);
                   setEditUser(null);
+                  setUserForm({
+                    name: '',
+                    email: '',
+                    password: '',
+                    role: 'student',
+                    department: '',
+                    universityId: '',
+                    phone: '',
+                  });
+                  setShowUserForm(true);
                 }}
                 style={{
                   padding: '10px 20px',
@@ -1611,6 +1645,8 @@ const fetchPolicy = async () => {
                                   universityId:
                                     u.universityId ||
                                     '',
+                                  phone:
+                                    u.phone || '',
                                 });
 
                                 setShowUserForm(
@@ -2286,37 +2322,42 @@ const fetchPolicy = async () => {
                           }}
                         >
                           Organizer:{' '}
-                          {achievement.organizer ||
-                            '-'}
+                          {achievement.organizer || '-'}
+                          {achievement.semester
+                            ? ` • ${achievement.semester}`
+                            : ''}
                         </p>
                       </div>
 
-                      <span
-                        style={{
-                          padding: '5px 12px',
-                          borderRadius: 20,
-                          fontSize: 11,
-                          background:
-                            achievement.status ===
-                            'approved'
-                              ? '#1a3a1a'
-                              : achievement.status ===
-                                  'rejected'
-                                ? '#3a1a1a'
-                                : '#3a2a1a',
-                          color:
-                            achievement.status ===
-                            'approved'
-                              ? '#22c55e'
-                              : achievement.status ===
-                                  'rejected'
-                                ? '#ef4444'
-                                : '#f59e0b',
-                        }}
-                      >
-                        {achievement.status ||
-                          'pending'}
-                      </span>
+                      {(() => {
+                        const achStatus =
+                          achievement.verificationStatus ||
+                          achievement.status ||
+                          'pending';
+                        return (
+                          <span
+                            style={{
+                              padding: '5px 12px',
+                              borderRadius: 20,
+                              fontSize: 11,
+                              background:
+                                achStatus === 'approved'
+                                  ? '#1a3a1a'
+                                  : achStatus === 'rejected'
+                                    ? '#3a1a1a'
+                                    : '#3a2a1a',
+                              color:
+                                achStatus === 'approved'
+                                  ? '#22c55e'
+                                  : achStatus === 'rejected'
+                                    ? '#ef4444'
+                                    : '#f59e0b',
+                            }}
+                          >
+                            {achStatus}
+                          </span>
+                        );
+                      })()}
                     </div>
 
                     <div
@@ -2327,40 +2368,49 @@ const fetchPolicy = async () => {
                         marginTop: 16,
                       }}
                     >
-                      {achievement.ueCredits > 0 && (
-                        <ClassificationBadge>
-                          UE{' '}
-                          {achievement.ueCredits}
-                        </ClassificationBadge>
-                      )}
+                      {achievement.creditType === 'UE' &&
+                        Number(achievement.credits) > 0 && (
+                          <ClassificationBadge>
+                            UE {achievement.credits}
+                          </ClassificationBadge>
+                        )}
 
-                      {achievement.eeCredits > 0 && (
-                        <ClassificationBadge>
-                          EE{' '}
-                          {achievement.eeCredits}
-                        </ClassificationBadge>
-                      )}
+                      {achievement.creditType === 'EE' &&
+                        Number(achievement.credits) > 0 && (
+                          <ClassificationBadge>
+                            EE {achievement.credits}
+                          </ClassificationBadge>
+                        )}
 
-                      {achievement.certificateGroup && (
-                        <ClassificationBadge>
-                          📜{' '}
-                          {
-                            achievement.certificateGroup
-                          }
-                        </ClassificationBadge>
-                      )}
+                      {!achievement.creditType &&
+                        achievement.ueCredits > 0 && (
+                          <ClassificationBadge>
+                            UE {achievement.ueCredits}
+                          </ClassificationBadge>
+                        )}
+
+                      {!achievement.creditType &&
+                        achievement.eeCredits > 0 && (
+                          <ClassificationBadge>
+                            EE {achievement.eeCredits}
+                          </ClassificationBadge>
+                        )}
+
+                      {achievement.certificateGroup &&
+                        achievement.certificateGroup !== 'None' && (
+                          <ClassificationBadge>
+                            📜 {achievement.certificateGroup}
+                          </ClassificationBadge>
+                        )}
                     </div>
 
                     {achievement.proofUrl && (
                       <a
-                        href={
-                          achievement.proofUrl
-                        }
+                        href={achievement.proofUrl}
                         target="_blank"
                         rel="noreferrer"
                         style={{
-                          display:
-                            'inline-block',
+                          display: 'inline-block',
                           marginTop: 16,
                           color: '#3b82f6',
                           fontSize: 12,
@@ -2370,43 +2420,43 @@ const fetchPolicy = async () => {
                       </a>
                     )}
 
-                    {(!achievement.status ||
-                      achievement.status ===
-                        'pending') && (
-                      <div
-                        style={{
-                          display: 'flex',
-                          gap: 10,
-                          marginTop: 18,
-                        }}
-                      >
-                        <SmallButton
-                          color="#22c55e"
-                          bg="#1a3a1a"
-                          onClick={() =>
-                            verifyAchievement(
-                              achievement._id,
-                              'approved'
-                            )
-                          }
+                    {(() => {
+                      const achStatus =
+                        achievement.verificationStatus ||
+                        achievement.status ||
+                        'pending';
+                      if (achStatus !== 'pending') return null;
+                      return (
+                        <div
+                          style={{
+                            display: 'flex',
+                            gap: 10,
+                            marginTop: 18,
+                          }}
                         >
-                          ✅ Approve
-                        </SmallButton>
+                          <SmallButton
+                            color="#22c55e"
+                            bg="#1a3a1a"
+                            onClick={() =>
+                              verifyAchievement(achievement._id, 'approved')
+                            }
+                          >
+                            ✅ Approve
+                          </SmallButton>
 
-                        <SmallButton
-                          color="#ef4444"
-                          bg="#3a1a1a"
-                          onClick={() =>
-                            verifyAchievement(
-                              achievement._id,
-                              'rejected'
-                            )
-                          }
-                        >
-                          ❌ Reject
-                        </SmallButton>
-                      </div>
-                    )}
+                          <SmallButton
+                            color="#ef4444"
+                            bg="#3a1a1a"
+                            onClick={() => {
+                              setRejectingAchievement(achievement);
+                              setRejectionReason('');
+                            }}
+                          >
+                            ❌ Reject
+                          </SmallButton>
+                        </div>
+                      );
+                    })()}
                   </motion.div>
                 ))}
               </div>
@@ -2505,22 +2555,17 @@ const fetchPolicy = async () => {
 
                   <div>
                     <label style={labelStyle}>
-                      Academic Credits
+                      UE Credit Limit
                     </label>
 
                     <input
                       type="number"
                       min="0"
-                      value={
-                        policy.academicCredits
-                      }
+                      value={policy.ueLimit}
                       onChange={(e) =>
                         setPolicy({
                           ...policy,
-                          academicCredits:
-                            Number(
-                              e.target.value
-                            ),
+                          ueLimit: Number(e.target.value),
                         })
                       }
                       style={inputStyle}
@@ -2529,22 +2574,17 @@ const fetchPolicy = async () => {
 
                   <div>
                     <label style={labelStyle}>
-                      Additional Credits
+                      EE Credit Limit
                     </label>
 
                     <input
                       type="number"
                       min="0"
-                      value={
-                        policy.additionalCredits
-                      }
+                      value={policy.eeLimit}
                       onChange={(e) =>
                         setPolicy({
                           ...policy,
-                          additionalCredits:
-                            Number(
-                              e.target.value
-                            ),
+                          eeLimit: Number(e.target.value),
                         })
                       }
                       style={inputStyle}
@@ -2557,8 +2597,7 @@ const fetchPolicy = async () => {
                     marginTop: 22,
                     padding: 16,
                     background: '#0d0d0d',
-                    border:
-                      '1px solid #1a1a1a',
+                    border: '1px solid #1a1a1a',
                     borderRadius: 12,
                   }}
                 >
@@ -2585,27 +2624,22 @@ const fetchPolicy = async () => {
                     />
 
                     <PolicyStat
-                      label="Academic"
-                      value={
-                        policy.academicCredits
-                      }
+                      label="UE Limit"
+                      value={policy.ueLimit}
                     />
 
                     <PolicyStat
-                      label="Additional"
-                      value={
-                        policy.additionalCredits
-                      }
+                      label="EE Limit"
+                      value={policy.eeLimit}
                     />
 
                     <PolicyStat
                       label="Check"
                       value={
-                        policy.academicCredits +
-                          policy.additionalCredits ===
-                        policy.maxCredits
-                          ? 'Balanced'
-                          : 'Review'
+                        Number(policy.ueLimit) + Number(policy.eeLimit) <=
+                        Number(policy.maxCredits)
+                          ? 'Valid'
+                          : 'Exceeds Max'
                       }
                     />
                   </div>
@@ -2627,9 +2661,7 @@ const fetchPolicy = async () => {
                     cursor: 'pointer',
                     fontSize: 14,
                     fontWeight: 600,
-                    opacity: savingPolicy
-                      ? 0.6
-                      : 1,
+                    opacity: savingPolicy ? 0.6 : 1,
                   }}
                 >
                   {savingPolicy
@@ -2638,6 +2670,49 @@ const fetchPolicy = async () => {
                 </motion.button>
               </form>
             </div>
+
+            {policies.length > 0 && (
+              <div style={{ maxWidth: 700, marginTop: 24 }}>
+                <h2 style={{ color: '#fff', fontSize: 16, marginBottom: 12 }}>
+                  Saved Semester Policies
+                </h2>
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {policies.map((p) => (
+                    <div
+                      key={p._id || p.semester}
+                      onClick={() =>
+                        setPolicy({
+                          semester: p.semester,
+                          maxCredits: Number(p.maxCredits ?? 0),
+                          ueLimit: Number(p.ueLimit ?? 0),
+                          eeLimit: Number(p.eeLimit ?? 0),
+                        })
+                      }
+                      style={{
+                        background: '#111',
+                        border:
+                          policy.semester === p.semester
+                            ? '1px solid #3b82f6'
+                            : '1px solid #1a1a1a',
+                        borderRadius: 12,
+                        padding: '14px 18px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <span style={{ color: '#fff', fontWeight: 600 }}>
+                        {p.semester}
+                      </span>
+                      <span style={{ color: '#888', fontSize: 13 }}>
+                        Max: {p.maxCredits} • UE: {p.ueLimit} • EE: {p.eeLimit}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -2754,6 +2829,32 @@ const fetchPolicy = async () => {
                       </div>
                     </div>
 
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 16,
+                        fontSize: 12,
+                        color: '#666',
+                        marginBottom: 10,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span>Content: {f.contentRating || 0}/5</span>
+                      <span>Organization: {f.organizationRating || 0}/5</span>
+                    </div>
+
+                    {f.likedMost && (
+                      <p style={{ fontSize: 13, color: '#bbb', marginBottom: 6 }}>
+                        Liked most: {f.likedMost}
+                      </p>
+                    )}
+
+                    {f.improvements && (
+                      <p style={{ fontSize: 13, color: '#999', marginBottom: 6 }}>
+                        Improvements: {f.improvements}
+                      </p>
+                    )}
+
                     {f.suggestions && (
                       <p
                         style={{
@@ -2839,14 +2940,19 @@ const fetchPolicy = async () => {
                     type: 'password',
                   },
                   {
-                    label: 'Department',
+                    label: 'Department *',
                     key: 'department',
                     type: 'text',
                   },
                   {
-                    label: 'University ID',
+                    label: 'University ID *',
                     key: 'universityId',
                     type: 'text',
+                  },
+                  {
+                    label: 'Phone *',
+                    key: 'phone',
+                    type: 'tel',
                   },
                 ].map((field) => (
                   <div
@@ -2973,6 +3079,105 @@ const fetchPolicy = async () => {
                   </motion.button>
                 </div>
               </form>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* ================= ACHIEVEMENT REJECTION MODAL ================= */}
+
+      <AnimatePresence>
+        {rejectingAchievement && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(0,0,0,0.75)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              zIndex: 1000,
+              padding: 20,
+            }}
+          >
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              style={{
+                background: '#111',
+                border: '1px solid #222',
+                borderRadius: 16,
+                padding: 24,
+                width: '100%',
+                maxWidth: 440,
+              }}
+            >
+              <h2 style={{ color: '#fff', fontSize: 18, marginBottom: 8 }}>
+                Reject Achievement
+              </h2>
+              <p style={{ color: '#888', fontSize: 13, marginBottom: 16 }}>
+                Provide a reason for rejecting{' '}
+                <strong style={{ color: '#fff' }}>
+                  {rejectingAchievement.eventName || 'this achievement'}
+                </strong>
+                .
+              </p>
+              <textarea
+                rows={4}
+                value={rejectionReason}
+                onChange={(e) => setRejectionReason(e.target.value)}
+                placeholder="e.g., Proof link is inaccessible or does not match event details"
+                style={{
+                  ...inputStyle,
+                  width: '100%',
+                  resize: 'vertical',
+                  marginBottom: 16,
+                }}
+              />
+              <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRejectingAchievement(null);
+                    setRejectionReason('');
+                  }}
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: 8,
+                    border: '1px solid #333',
+                    background: 'transparent',
+                    color: '#aaa',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    verifyAchievement(
+                      rejectingAchievement._id,
+                      'rejected',
+                      rejectionReason
+                    )
+                  }
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: '#ef4444',
+                    color: '#fff',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  Confirm Rejection
+                </button>
+              </div>
             </motion.div>
           </motion.div>
         )}
@@ -3117,37 +3322,6 @@ function EventAdminCard({
       timeStyle: 'short',
     });
   };
-
-  const DetailRow = ({ label, value }) => (
-    <div
-      style={{
-        display: 'grid',
-        gridTemplateColumns: '150px minmax(0, 1fr)',
-        gap: 12,
-        padding: '10px 0',
-        borderBottom: '1px solid #222',
-      }}
-    >
-      <span
-        style={{
-          color: '#888',
-          fontSize: 12,
-        }}
-      >
-        {label}
-      </span>
-
-      <span
-        style={{
-          color: '#eee',
-          fontSize: 13,
-          wordBreak: 'break-word',
-        }}
-      >
-        {value}
-      </span>
-    </div>
-  );
 
   return (
     <>
@@ -3786,3 +3960,36 @@ const tableCellStyle = {
   fontSize: 13,
   color: '#fff',
 };
+
+function DetailRow({ label, value }) {
+  return (
+    <div
+      style={{
+        display: 'grid',
+        gridTemplateColumns: '150px minmax(0, 1fr)',
+        gap: 12,
+        padding: '10px 0',
+        borderBottom: '1px solid #222',
+      }}
+    >
+      <span
+        style={{
+          color: '#888',
+          fontSize: 12,
+        }}
+      >
+        {label}
+      </span>
+
+      <span
+        style={{
+          color: '#eee',
+          fontSize: 13,
+          wordBreak: 'break-word',
+        }}
+      >
+        {value}
+      </span>
+    </div>
+  );
+}

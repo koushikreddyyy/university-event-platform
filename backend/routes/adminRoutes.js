@@ -20,8 +20,13 @@ const {
   toggleUserStatus,
   deleteUser,
   getDashboardStats,
+  exportCSV,
   migrateExistingData,
 } = require('../controllers/adminController');
+
+const {
+  getAllFeedback,
+} = require('../controllers/feedbackController');
 
 const {
   registerAdmin,
@@ -196,6 +201,12 @@ router.post(
   adminOnly,
   migrateExistingData
 );
+
+// Feedback monitor — admin only
+router.get('/feedback', protect, adminOnly, getAllFeedback);
+
+// CSV export — admin only
+router.get('/export-csv', protect, adminOnly, exportCSV);
 
 router.delete('/users/:id', protect, adminOnly, deleteUser);
 

@@ -154,7 +154,14 @@ const loginUser = async (req, res) => {
       });
     }
 
-    // Check whether the account is allowed to login
+    // Check whether the account is active and allowed to login
+    if (user.isActive === false) {
+      return res.status(403).json({
+        success: false,
+        message: 'Your account has been deactivated',
+      });
+    }
+
     if (user.verificationStatus === 'pending') {
       return res.status(403).json({
         success: false,

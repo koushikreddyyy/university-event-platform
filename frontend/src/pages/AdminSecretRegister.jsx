@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import toast from 'react-hot-toast';
@@ -45,7 +45,7 @@ export default function AdminSecretRegister() {
     setLoading(true);
 
     try {
-      const res = await api.post('/admin/register', {
+      await api.post('/admin/register', {
         name: form.name,
         email: form.email,
         universityId: form.universityId,

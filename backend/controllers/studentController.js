@@ -45,20 +45,8 @@ const getStudentPerformance = async (req, res) => {
 
     const studentId = req.user.userId;
 
-    // Retrieve the university-wide semester credit policy.
-    // Create a default policy only if one does not exist.
-    let creditPolicy = await CreditPolicy.findOne({
-      policyKey: 'university',
-    });
-
-    if (!creditPolicy) {
-      creditPolicy = await CreditPolicy.create({
-        policyKey: 'university',
-        semester: 'Current Semester',
-        maxCredits: 25,
-        academicCredits: 19,
-      });
-    }
+    // Retrieve all configured semester credit policies.
+    const policies = await CreditPolicy.find({}).sort({ semester: 1 });
 
     // Retrieve all achievements belonging to the student.
     const allAchievements = await Achievement.find({
@@ -70,9 +58,25 @@ const getStudentPerformance = async (req, res) => {
       (achievement) => achievement.verificationStatus === 'approved'
     );
 
-    // Calculate verified UE and EE credits.
+    // Determine which semester policy to summarize.
+    const requestedSemester =
+      typeof req.query.semester === 'string' && req.query.semester.trim()
+        ? req.query.semester.trim()
+        : null;
+
+    const activePolicy =
+      (requestedSemester &&
+        policies.find((p) => p.semester === requestedSemester)) ||
+      policies[policies.length - 1] ||
+      null;
+
+    const selectedSemester = requestedSemester || activePolicy?.semester || null;
+
+    // Calculate verified UE and EE credits (overall and for active semester).
     let totalUECredits = 0;
     let totalEECredits = 0;
+    let semesterUECredits = 0;
+    let semesterEECredits = 0;
 
     // Count verified certificates in each group.
     const certificateCounts = {
@@ -82,12 +86,18 @@ const getStudentPerformance = async (req, res) => {
     };
 
     for (const achievement of approvedAchievements) {
+      const creditsValue = Number(achievement.credits) || 0;
+      const inSelectedSemester =
+        !selectedSemester || achievement.semester === selectedSemester;
+
       if (achievement.creditType === 'UE') {
-        totalUECredits += achievement.credits || 0;
+        totalUECredits += creditsValue;
+        if (inSelectedSemester) semesterUECredits += creditsValue;
       }
 
       if (achievement.creditType === 'EE') {
-        totalEECredits += achievement.credits || 0;
+        totalEECredits += creditsValue;
+        if (inSelectedSemester) semesterEECredits += creditsValue;
       }
 
       if (
@@ -101,25 +111,37 @@ const getStudentPerformance = async (req, res) => {
       }
     }
 
-    // Calculate remaining credits under the semester policy.
-    const totalEventCredits = totalUECredits + totalEECredits;
-
+    // Calculate remaining credits under the selected semester policy.
+    const maxCredits = activePolicy ? Number(activePolicy.maxCredits) : 25;
+    const ueLimit = activePolicy ? Number(activePolicy.ueLimit) : 19;
+    const eeLimit = activePolicy ? Number(activePolicy.eeLimit) : 6;
+    const semesterEarnedCredits = semesterUECredits + semesterEECredits;
+    const remainingUECredits = Math.max(0, ueLimit - semesterUECredits);
+    const remainingEECredits = Math.max(0, eeLimit - semesterEECredits);
     const remainingEventCredits = Math.max(
       0,
-      creditPolicy.maxCredits -
-        creditPolicy.academicCredits -
-        totalEventCredits
+      maxCredits - semesterEarnedCredits
     );
 
     const semesterCreditPolicy = {
-      semester: creditPolicy.semester,
-      maxCredits: creditPolicy.maxCredits,
-      academicCredits: creditPolicy.academicCredits,
-      earnedEventCredits: totalEventCredits,
+      semester: selectedSemester || 'Not Configured',
+      configured: Boolean(activePolicy),
+      maxCredits,
+      ueLimit,
+      eeLimit,
+      earnedUECredits: semesterUECredits,
+      earnedEECredits: semesterEECredits,
+      earnedEventCredits: semesterEarnedCredits,
+      remainingUECredits,
+      remainingEECredits,
       remainingEventCredits,
-      limitReached:
-        creditPolicy.academicCredits + totalEventCredits >=
-        creditPolicy.maxCredits,
+      limitReached: semesterEarnedCredits >= maxCredits,
+      availablePolicies: policies.map((p) => ({
+        semester: p.semester,
+        maxCredits: p.maxCredits,
+        ueLimit: p.ueLimit,
+        eeLimit: p.eeLimit,
+      })),
     };
 
     // Retrieve the student's active registrations and associated events.
