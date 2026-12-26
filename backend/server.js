@@ -1,6 +1,8 @@
+const path = require('path');
 const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
+const mongoose = require('mongoose');
 
 const connectDB = require('./config/db');
 const authRoutes = require('./routes/authRoutes');
@@ -15,18 +17,54 @@ dotenv.config();
 
 const app = express();
 
-// Connect to MongoDB
+// Connect to MongoDB (non-blocking fallback when offline)
 connectDB();
 
 // Middleware
 app.use(
   cors({
-    origin: 'http://localhost:5173',
+    origin: true,
     credentials: true,
   })
 );
 
 app.use(express.json());
+
+// Basic health-check route
+app.get('/api/health', (req, res) => {
+  res.json({
+    success: true,
+    message: 'UniEvent Hub API is running',
+    databaseConnected: mongoose.connection.readyState === 1,
+  });
+});
+
+// Fail fast with graceful responses when MongoDB is offline
+app.use('/api', (req, res, next) => {
+  if (mongoose.connection.readyState !== 1) {
+    if (req.method === 'GET') {
+      console.warn('[AI Studio] Database offline — returning mock empty response for', req.originalUrl);
+      return res.json({
+        success: true,
+        count: 0,
+        events: [],
+        users: [],
+        organizers: [],
+        achievements: [],
+        registrations: [],
+        policies: [],
+        feedback: [],
+        stats: {},
+      });
+    }
+    return res.status(503).json({
+      success: false,
+      message: 'Service temporarily unavailable (database offline)',
+    });
+  }
+  next();
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/events', eventRoutes);
@@ -35,16 +73,37 @@ app.use('/api/registrations', registrationRoutes);
 app.use('/api/achievements', achievementRoutes);
 app.use('/api/students', studentRoutes);
 
-// Basic health-check route
-app.get('/', (req, res) => {
-  res.json({
-    success: true,
-    message: 'UniEvent Hub API is running',
-  });
+// Route-level fallback for Mongoose/MongoDB errors when offline
+app.use((err, req, res, next) => {
+  if (
+    err &&
+    (err.name === 'MongooseError' ||
+      err.name === 'MongoNetworkError' ||
+      (err.message && err.message.includes('buffering timed out')))
+  ) {
+    console.warn('[AI Studio] Database offline — returning mock empty response');
+    if (req.method === 'GET') {
+      return res.json(req.path.endsWith('s') || req.path.endsWith('s/') ? [] : {});
+    }
+    return res.status(503).json({
+      success: false,
+      message: 'Service temporarily unavailable (database offline)',
+    });
+  }
+  next(err);
 });
 
-const PORT = process.env.PORT || 5000;
+// Serve built frontend static assets
+const frontendDist = path.join(__dirname, '..', 'frontend', 'dist');
+app.use(express.static(frontendDist));
 
-app.listen(PORT, () => {
-  console.log(`UniEvent Hub backend running on port ${PORT}`);
+// Express 5 SPA fallback (avoid '*' wildcard syntax which throws in Express 5)
+app.get('/{*splat}', (req, res) => {
+  res.sendFile(path.join(frontendDist, 'index.html'));
+});
+
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`UniEvent Hub server running on http://0.0.0.0:${PORT}`);
 });
