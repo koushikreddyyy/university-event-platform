@@ -41,6 +41,19 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Fail fast with a clear 503 when MongoDB is not connected
+// (avoids MongooseError when bufferCommands is disabled)
+app.use('/api', (req, res, next) => {
+  if (mongoose.connection.readyState !== 1) {
+    return res.status(503).json({
+      success: false,
+      message:
+        'Database is not connected. Configure MONGODB_URI and ensure MongoDB is running.',
+    });
+  }
+  next();
+});
+
 app.use('/api/auth', authRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/events', eventRoutes);
