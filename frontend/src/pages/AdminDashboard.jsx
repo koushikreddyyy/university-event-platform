@@ -36,11 +36,22 @@ const EVENT_TYPES = [
   'Other',
 ];
 
+const SEMESTER_OPTIONS = [
+  '1st Semester',
+  '2nd Semester',
+  '3rd Semester',
+  '4th Semester',
+  '5th Semester',
+  '6th Semester',
+  '7th Semester',
+  '8th Semester',
+];
+
 const emptyPolicy = {
-  semester: '4th Semester',
-  maxCredits: 25,
-  ueLimit: 19,
-  eeLimit: 6,
+  semester: '1st Semester',
+  maxCredits: 0,
+  ueLimit: 0,
+  eeLimit: 0,
 };
 
 export default function AdminDashboard() {
@@ -184,7 +195,7 @@ const fetchEvents = async () => {
     }
   };
 
-const fetchPolicy = async () => {
+const fetchPolicy = async (preferredSemester) => {
   try {
     const res = await api.get('/admin/credit-policy');
 
@@ -195,9 +206,9 @@ const fetchPolicy = async () => {
     setPolicies(policyList);
 
     if (policyList.length > 0) {
+      const targetSemester = preferredSemester || policy.semester;
       const existingPolicy =
-        policyList.find((p) => p.semester === policy.semester) ||
-        policyList.find((p) => p.semester === '4th Semester') ||
+        policyList.find((p) => p.semester === targetSemester) ||
         policyList[0];
 
       setPolicy({
@@ -448,15 +459,47 @@ const fetchPolicy = async () => {
     }
   };
 
+  const handlePolicySemesterChange = (selectedSemester) => {
+    const existing = policies.find((p) => p.semester === selectedSemester);
+    if (existing) {
+      setPolicy({
+        semester: existing.semester,
+        maxCredits: Number(existing.maxCredits ?? 0),
+        ueLimit: Number(existing.ueLimit ?? 0),
+        eeLimit: Number(existing.eeLimit ?? 0),
+      });
+    } else {
+      setPolicy({
+        semester: selectedSemester,
+        maxCredits: 0,
+        ueLimit: 0,
+        eeLimit: 0,
+      });
+    }
+  };
+
   const savePolicy = async (e) => {
     e.preventDefault();
 
     const maxCredits = Number(policy.maxCredits);
     const ueLimit = Number(policy.ueLimit);
     const eeLimit = Number(policy.eeLimit);
+    const selectedSemester = String(policy.semester || '').trim();
 
-    if (!policy.semester.trim()) {
-      toast.error('Please enter a semester name');
+    if (!selectedSemester) {
+      toast.error('Please select a semester');
+      return;
+    }
+
+    if (
+      !Number.isFinite(maxCredits) ||
+      !Number.isFinite(ueLimit) ||
+      !Number.isFinite(eeLimit) ||
+      maxCredits < 0 ||
+      ueLimit < 0 ||
+      eeLimit < 0
+    ) {
+      toast.error('Credit limits must be valid non-negative numbers');
       return;
     }
 
@@ -469,14 +512,14 @@ const fetchPolicy = async () => {
 
     try {
       await api.put('/admin/credit-policy', {
-        semester: policy.semester.trim(),
+        semester: selectedSemester,
         maxCredits,
         ueLimit,
         eeLimit,
       });
 
-      toast.success('Credit policy saved');
-      await fetchPolicy();
+      toast.success(`Credit policy saved for ${selectedSemester}`);
+      await fetchPolicy(selectedSemester);
     } catch (err) {
       toast.error(
         err.response?.data?.message || 'Failed to save credit policy'
@@ -1321,9 +1364,17 @@ const fetchPolicy = async () => {
 
               <OverviewCard
                 title="Credit Policy"
-                value={`${policy.maxCredits} max`}
+                value={
+                  policies.length > 0
+                    ? `${policies.length} sem`
+                    : 'Not set'
+                }
                 icon="🎓"
-                description="Configured semester credit limit"
+                description={
+                  policies.length > 0
+                    ? 'Configured semester credit policies'
+                    : 'No semester credit limits set yet'
+                }
                 onClick={() => setTab('policy')}
               />
             </div>
@@ -2510,17 +2561,32 @@ const fetchPolicy = async () => {
                     Semester
                   </label>
 
-                  <input
+                  <select
                     value={policy.semester}
                     onChange={(e) =>
-                      setPolicy({
-                        ...policy,
-                        semester:
-                          e.target.value,
-                      })
+                      handlePolicySemesterChange(e.target.value)
                     }
+                    required
                     style={inputStyle}
-                  />
+                  >
+                    <option value="">Select Semester</option>
+                    {Array.from(
+                      new Set([
+                        ...SEMESTER_OPTIONS,
+                        ...policies.map((p) => p.semester).filter(Boolean),
+                      ])
+                    ).map((sem) => {
+                      const hasSaved = policies.some(
+                        (p) => p.semester === sem
+                      );
+                      return (
+                        <option key={sem} value={sem}>
+                          {sem}
+                          {hasSaved ? ' (Configured)' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
                 </div>
 
                 <div
@@ -2539,14 +2605,15 @@ const fetchPolicy = async () => {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       value={policy.maxCredits}
                       onChange={(e) =>
                         setPolicy({
                           ...policy,
                           maxCredits:
-                            Number(
-                              e.target.value
-                            ),
+                            e.target.value === ''
+                              ? ''
+                              : Number(e.target.value),
                         })
                       }
                       style={inputStyle}
@@ -2561,11 +2628,15 @@ const fetchPolicy = async () => {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       value={policy.ueLimit}
                       onChange={(e) =>
                         setPolicy({
                           ...policy,
-                          ueLimit: Number(e.target.value),
+                          ueLimit:
+                            e.target.value === ''
+                              ? ''
+                              : Number(e.target.value),
                         })
                       }
                       style={inputStyle}
@@ -2580,11 +2651,15 @@ const fetchPolicy = async () => {
                     <input
                       type="number"
                       min="0"
+                      step="any"
                       value={policy.eeLimit}
                       onChange={(e) =>
                         setPolicy({
                           ...policy,
-                          eeLimit: Number(e.target.value),
+                          eeLimit:
+                            e.target.value === ''
+                              ? ''
+                              : Number(e.target.value),
                         })
                       }
                       style={inputStyle}

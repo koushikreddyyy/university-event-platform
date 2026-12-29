@@ -45,8 +45,25 @@ const getStudentPerformance = async (req, res) => {
 
     const studentId = req.user.userId;
 
+    const normalizeSemester = (value) =>
+      typeof value === 'string' ? value.trim().toLowerCase() : '';
+
+    const parseSemesterRank = (value) => {
+      const match = String(value || '').match(/\d+/);
+      return match ? parseInt(match[0], 10) : Number.MAX_SAFE_INTEGER;
+    };
+
+    const sortSemesters = (a, b) => {
+      const rankDiff = parseSemesterRank(a) - parseSemesterRank(b);
+      if (rankDiff !== 0) return rankDiff;
+      return String(a || '').localeCompare(String(b || ''));
+    };
+
     // Retrieve all configured semester credit policies.
-    const policies = await CreditPolicy.find({}).sort({ semester: 1 });
+    const rawPolicies = await CreditPolicy.find({});
+    const policies = [...rawPolicies].sort((a, b) =>
+      sortSemesters(a.semester, b.semester)
+    );
 
     // Retrieve all achievements belonging to the student.
     const allAchievements = await Achievement.find({
@@ -58,25 +75,48 @@ const getStudentPerformance = async (req, res) => {
       (achievement) => achievement.verificationStatus === 'approved'
     );
 
+    // Collect all unique semesters from policies and approved achievements.
+    const semesterLabelMap = new Map();
+    for (const p of policies) {
+      const key = normalizeSemester(p.semester);
+      if (key && !semesterLabelMap.has(key)) {
+        semesterLabelMap.set(key, p.semester.trim());
+      }
+    }
+    for (const a of approvedAchievements) {
+      const key = normalizeSemester(a.semester);
+      if (key && !semesterLabelMap.has(key)) {
+        semesterLabelMap.set(key, a.semester.trim());
+      }
+    }
+
+    const allSemesters = Array.from(semesterLabelMap.values()).sort(
+      sortSemesters
+    );
+
     // Determine which semester policy to summarize.
     const requestedSemester =
       typeof req.query.semester === 'string' && req.query.semester.trim()
         ? req.query.semester.trim()
         : null;
+    const requestedKey = normalizeSemester(requestedSemester);
 
-    const activePolicy =
-      (requestedSemester &&
-        policies.find((p) => p.semester === requestedSemester)) ||
-      policies[policies.length - 1] ||
+    const activePolicy = requestedSemester
+      ? policies.find((p) => normalizeSemester(p.semester) === requestedKey) ||
+        null
+      : policies[policies.length - 1] || null;
+
+    const selectedSemester =
+      requestedSemester ||
+      activePolicy?.semester ||
+      allSemesters[allSemesters.length - 1] ||
       null;
+    const selectedKey = normalizeSemester(selectedSemester);
 
-    const selectedSemester = requestedSemester || activePolicy?.semester || null;
-
-    // Calculate verified UE and EE credits (overall and for active semester).
+    // Calculate verified UE and EE credits (overall and by semester).
     let totalUECredits = 0;
     let totalEECredits = 0;
-    let semesterUECredits = 0;
-    let semesterEECredits = 0;
+    const creditsBySemester = new Map();
 
     // Count verified certificates in each group.
     const certificateCounts = {
@@ -87,17 +127,21 @@ const getStudentPerformance = async (req, res) => {
 
     for (const achievement of approvedAchievements) {
       const creditsValue = Number(achievement.credits) || 0;
-      const inSelectedSemester =
-        !selectedSemester || achievement.semester === selectedSemester;
+      const semKey = normalizeSemester(achievement.semester);
+
+      if (!creditsBySemester.has(semKey)) {
+        creditsBySemester.set(semKey, { ue: 0, ee: 0 });
+      }
+      const semTotals = creditsBySemester.get(semKey);
 
       if (achievement.creditType === 'UE') {
         totalUECredits += creditsValue;
-        if (inSelectedSemester) semesterUECredits += creditsValue;
+        semTotals.ue += creditsValue;
       }
 
       if (achievement.creditType === 'EE') {
         totalEECredits += creditsValue;
-        if (inSelectedSemester) semesterEECredits += creditsValue;
+        semTotals.ee += creditsValue;
       }
 
       if (
@@ -111,37 +155,91 @@ const getStudentPerformance = async (req, res) => {
       }
     }
 
-    // Calculate remaining credits under the selected semester policy.
-    const maxCredits = activePolicy ? Number(activePolicy.maxCredits) : 25;
-    const ueLimit = activePolicy ? Number(activePolicy.ueLimit) : 19;
-    const eeLimit = activePolicy ? Number(activePolicy.eeLimit) : 6;
-    const semesterEarnedCredits = semesterUECredits + semesterEECredits;
-    const remainingUECredits = Math.max(0, ueLimit - semesterUECredits);
-    const remainingEECredits = Math.max(0, eeLimit - semesterEECredits);
-    const remainingEventCredits = Math.max(
-      0,
-      maxCredits - semesterEarnedCredits
-    );
+    const buildSemesterSummary = (semesterLabel) => {
+      const key = normalizeSemester(semesterLabel);
+      const policy =
+        policies.find((p) => normalizeSemester(p.semester) === key) || null;
+      const earned = creditsBySemester.get(key) || { ue: 0, ee: 0 };
+      const earnedUE = earned.ue;
+      const earnedEE = earned.ee;
+      const earnedTotal = earnedUE + earnedEE;
+
+      if (!policy) {
+        return {
+          semester: semesterLabel,
+          configured: false,
+          maxCredits: 0,
+          ueLimit: 0,
+          eeLimit: 0,
+          earnedUECredits: earnedUE,
+          earnedEECredits: earnedEE,
+          earnedEventCredits: earnedTotal,
+          remainingUECredits: 0,
+          remainingEECredits: 0,
+          remainingEventCredits: 0,
+          limitReached: false,
+        };
+      }
+
+      const maxCredits = Number(policy.maxCredits) || 0;
+      const ueLimit = Number(policy.ueLimit) || 0;
+      const eeLimit = Number(policy.eeLimit) || 0;
+      const remainingTotal = Math.max(0, maxCredits - earnedTotal);
+      const remainingUE = Math.max(
+        0,
+        Math.min(ueLimit - earnedUE, remainingTotal)
+      );
+      const remainingEE = Math.max(
+        0,
+        Math.min(eeLimit - earnedEE, remainingTotal)
+      );
+
+      return {
+        semester: policy.semester.trim(),
+        configured: true,
+        maxCredits,
+        ueLimit,
+        eeLimit,
+        earnedUECredits: earnedUE,
+        earnedEECredits: earnedEE,
+        earnedEventCredits: earnedTotal,
+        remainingUECredits: remainingUE,
+        remainingEECredits: remainingEE,
+        remainingEventCredits: remainingTotal,
+        limitReached: maxCredits > 0 ? earnedTotal >= maxCredits : earnedTotal > 0,
+      };
+    };
+
+    const semesterSummaries = allSemesters.map(buildSemesterSummary);
+
+    const activeSummary = selectedSemester
+      ? semesterSummaries.find(
+          (s) => normalizeSemester(s.semester) === selectedKey
+        ) || buildSemesterSummary(selectedSemester)
+      : {
+          semester: 'Not Configured',
+          configured: false,
+          maxCredits: 0,
+          ueLimit: 0,
+          eeLimit: 0,
+          earnedUECredits: 0,
+          earnedEECredits: 0,
+          earnedEventCredits: 0,
+          remainingUECredits: 0,
+          remainingEECredits: 0,
+          remainingEventCredits: 0,
+          limitReached: false,
+        };
 
     const semesterCreditPolicy = {
-      semester: selectedSemester || 'Not Configured',
-      configured: Boolean(activePolicy),
-      maxCredits,
-      ueLimit,
-      eeLimit,
-      earnedUECredits: semesterUECredits,
-      earnedEECredits: semesterEECredits,
-      earnedEventCredits: semesterEarnedCredits,
-      remainingUECredits,
-      remainingEECredits,
-      remainingEventCredits,
-      limitReached: semesterEarnedCredits >= maxCredits,
+      ...activeSummary,
       availablePolicies: policies.map((p) => ({
         semester: p.semester,
-        maxCredits: p.maxCredits,
-        ueLimit: p.ueLimit,
-        eeLimit: p.eeLimit,
+        maxCredits: Number(p.maxCredits) || 0,
+        ueLimit: Number(p.ueLimit) || 0,
+        eeLimit: Number(p.eeLimit) || 0,
       })),
+      semesterSummaries,
     };
 
     // Retrieve the student's active registrations and associated events.

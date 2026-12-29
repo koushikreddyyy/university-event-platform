@@ -536,10 +536,20 @@ const verifyAchievement = async (req, res) => {
 // GET ALL SEMESTER CREDIT POLICIES
 // ============================================================
 
+const parseSemesterRank = (value) => {
+  const match = String(value || '').match(/\d+/);
+  return match ? parseInt(match[0], 10) : Number.MAX_SAFE_INTEGER;
+};
+
 const getCreditPolicy = async (req, res) => {
   try {
-    const policies = await CreditPolicy.find({})
-      .sort({ semester: 1 });
+    const rawPolicies = await CreditPolicy.find({});
+    const policies = [...rawPolicies].sort((a, b) => {
+      const rankDiff =
+        parseSemesterRank(a.semester) - parseSemesterRank(b.semester);
+      if (rankDiff !== 0) return rankDiff;
+      return String(a.semester || '').localeCompare(String(b.semester || ''));
+    });
 
     return res.status(200).json({
       success: true,
@@ -562,28 +572,37 @@ const getCreditPolicy = async (req, res) => {
 // CREATE OR UPDATE A SEMESTER CREDIT POLICY
 // ============================================================
 
+const parseNonNegativeNumber = (value) => {
+  if (value === '' || value === null || value === undefined || typeof value === 'boolean') {
+    return NaN;
+  }
+  const num = Number(value);
+  return Number.isFinite(num) && num >= 0 ? num : NaN;
+};
+
 const updateCreditPolicy = async (req, res) => {
   try {
     const {
       semester,
-      maxCredits,
-      ueLimit,
-      eeLimit,
+      maxCredits: rawMaxCredits,
+      ueLimit: rawUeLimit,
+      eeLimit: rawEeLimit,
     } = req.body;
+
+    const maxCredits = parseNonNegativeNumber(rawMaxCredits);
+    const ueLimit = parseNonNegativeNumber(rawUeLimit);
+    const eeLimit = parseNonNegativeNumber(rawEeLimit);
 
     if (
       typeof semester !== 'string' ||
       !semester.trim() ||
       !Number.isFinite(maxCredits) ||
       !Number.isFinite(ueLimit) ||
-      !Number.isFinite(eeLimit) ||
-      maxCredits < 0 ||
-      ueLimit < 0 ||
-      eeLimit < 0
+      !Number.isFinite(eeLimit)
     ) {
       return res.status(400).json({
         success: false,
-        message: 'Please provide valid semester and credit limits',
+        message: 'Please provide a valid semester and non-negative credit limits',
       });
     }
 

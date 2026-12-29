@@ -108,23 +108,27 @@ export default function StudentDashboard() {
      Student performance state
   ------------------------------------------------------- */
 
+  const [selectedSemester, setSelectedSemester] = useState('');
+
   const [performance, setPerformance] = useState({
     ueCredits: 0,
     eeCredits: 0,
     group1Certificates: 0,
     group2Certificates: 0,
     group3Certificates: 0,
-    semesterMaxCredits: 25,
-    ueLimit: 19,
-    eeLimit: 6,
+    semesterMaxCredits: 0,
+    ueLimit: 0,
+    eeLimit: 0,
     earnedUECredits: 0,
     earnedEECredits: 0,
     earnedEventCredits: 0,
-    remainingUECredits: 19,
-    remainingEECredits: 6,
-    remainingEventCredits: 25,
+    remainingUECredits: 0,
+    remainingEECredits: 0,
+    remainingEventCredits: 0,
     availablePolicies: [],
-    semester: 'Current Semester',
+    semesterSummaries: [],
+    policyConfigured: false,
+    semester: 'Not Configured',
     limitReached: false,
   });
 
@@ -284,10 +288,12 @@ const [achievementForm, setAchievementForm] = useState({
      Performance and achievement data
   ------------------------------------------------------- */
 
-  const fetchPerformance = async (selectedSem) => {
+  const fetchPerformance = async (semesterOverride) => {
     try {
-      const url = selectedSem
-        ? `/students/performance?semester=${encodeURIComponent(selectedSem)}`
+      const targetSemester =
+        semesterOverride !== undefined ? semesterOverride : selectedSemester;
+      const url = targetSemester
+        ? `/students/performance?semester=${encodeURIComponent(targetSemester)}`
         : '/students/performance';
       const res = await api.get(url);
       const data = res.data || {};
@@ -295,26 +301,57 @@ const [achievementForm, setAchievementForm] = useState({
       const certificates = data.certificates || {};
       const policy = data.semesterCreditPolicy || {};
 
+      const isConfigured = Boolean(policy.configured);
+      const maxCredits = isConfigured ? Number(policy.maxCredits ?? 0) : 0;
+      const ueLimit = isConfigured ? Number(policy.ueLimit ?? 0) : 0;
+      const eeLimit = isConfigured ? Number(policy.eeLimit ?? 0) : 0;
+      const earnedUE = Number(policy.earnedUECredits ?? 0);
+      const earnedEE = Number(policy.earnedEECredits ?? 0);
+      const earnedTotal = Number(policy.earnedEventCredits ?? earnedUE + earnedEE);
+      const remainingTotal = isConfigured
+        ? Number(policy.remainingEventCredits ?? Math.max(0, maxCredits - earnedTotal))
+        : 0;
+      const remainingUE = isConfigured
+        ? Number(
+            policy.remainingUECredits ??
+              Math.max(0, Math.min(ueLimit - earnedUE, remainingTotal))
+          )
+        : 0;
+      const remainingEE = isConfigured
+        ? Number(
+            policy.remainingEECredits ??
+              Math.max(0, Math.min(eeLimit - earnedEE, remainingTotal))
+          )
+        : 0;
+
+      if (policy.semester && policy.semester !== 'Not Configured') {
+        setSelectedSemester(policy.semester);
+      }
+
       setPerformance((prev) => ({
         ...prev,
-        ueCredits: Number(credits.totalUECredits || 0),
-        eeCredits: Number(credits.totalEECredits || 0),
-        group1Certificates: Number(certificates['Group 1'] || 0),
-        group2Certificates: Number(certificates['Group 2'] || 0),
-        group3Certificates: Number(certificates['Group 3'] || 0),
-        semester: policy.semester || prev.semester,
-        semesterMaxCredits: Number(policy.maxCredits ?? prev.semesterMaxCredits),
-        ueLimit: Number(policy.ueLimit ?? prev.ueLimit),
-        eeLimit: Number(policy.eeLimit ?? prev.eeLimit),
-        earnedUECredits: Number(policy.earnedUECredits ?? credits.totalUECredits ?? 0),
-        earnedEECredits: Number(policy.earnedEECredits ?? credits.totalEECredits ?? 0),
-        earnedEventCredits: Number(policy.earnedEventCredits ?? credits.totalCredits ?? 0),
-        remainingUECredits: Number(policy.remainingUECredits ?? Math.max(0, Number(policy.ueLimit ?? prev.ueLimit) - Number(policy.earnedUECredits ?? 0))),
-        remainingEECredits: Number(policy.remainingEECredits ?? Math.max(0, Number(policy.eeLimit ?? prev.eeLimit) - Number(policy.earnedEECredits ?? 0))),
-        remainingEventCredits: Number(policy.remainingEventCredits ?? Math.max(0, Number(policy.maxCredits ?? prev.semesterMaxCredits) - Number(policy.earnedEventCredits ?? credits.totalCredits ?? 0))),
+        ueCredits: Number(credits.totalUECredits ?? 0),
+        eeCredits: Number(credits.totalEECredits ?? 0),
+        group1Certificates: Number(certificates['Group 1'] ?? 0),
+        group2Certificates: Number(certificates['Group 2'] ?? 0),
+        group3Certificates: Number(certificates['Group 3'] ?? 0),
+        semester: policy.semester || 'Not Configured',
+        policyConfigured: isConfigured,
+        semesterMaxCredits: maxCredits,
+        ueLimit,
+        eeLimit,
+        earnedUECredits: earnedUE,
+        earnedEECredits: earnedEE,
+        earnedEventCredits: earnedTotal,
+        remainingUECredits: remainingUE,
+        remainingEECredits: remainingEE,
+        remainingEventCredits: remainingTotal,
         availablePolicies: Array.isArray(policy.availablePolicies)
           ? policy.availablePolicies
-          : prev.availablePolicies,
+          : [],
+        semesterSummaries: Array.isArray(policy.semesterSummaries)
+          ? policy.semesterSummaries
+          : [],
         limitReached: Boolean(policy.limitReached),
       }));
     } catch (error) {
@@ -623,24 +660,33 @@ const submitEventCompletion = async (e) => {
      completion, so do not count registered events as earned credits.
   ------------------------------------------------------- */
 
-  const totalUECredits = Number(performance.ueCredits || 0);
-  const totalEECredits = Number(performance.eeCredits || 0);
+  const totalUECredits = Number(performance.ueCredits ?? 0);
+  const totalEECredits = Number(performance.eeCredits ?? 0);
 
   const totalCredits =
     totalUECredits + totalEECredits;
 
-  // Remaining credit allowances follow the admin-configured semester policy.
-  const semesterMaxCredits = Number(performance.semesterMaxCredits || 25);
+  // Remaining credit allowances strictly follow the admin-configured semester policy.
+  const policyConfigured = Boolean(performance.policyConfigured);
+  const semesterMaxCredits = Number(performance.semesterMaxCredits ?? 0);
+  const semesterUECredits = Number(performance.earnedUECredits ?? 0);
+  const semesterEECredits = Number(performance.earnedEECredits ?? 0);
   const semesterCreditsUsed = Number(
-    performance.earnedEventCredits ?? totalCredits
+    performance.earnedEventCredits ?? semesterUECredits + semesterEECredits
   );
-  const remainingCredits = Math.max(
-    0,
-    Number(
-      performance.remainingEventCredits ??
-        semesterMaxCredits - semesterCreditsUsed
-    )
-  );
+  const remainingCredits = policyConfigured
+    ? Math.max(
+        0,
+        Number(
+          performance.remainingEventCredits ??
+            semesterMaxCredits - semesterCreditsUsed
+        )
+      )
+    : 0;
+  const semesterOptions =
+    performance.semesterSummaries?.length > 0
+      ? performance.semesterSummaries
+      : performance.availablePolicies || [];
 
   /* -------------------------------------------------------
      Certificate totals
@@ -1664,13 +1710,13 @@ const submitEventCompletion = async (e) => {
               certificate achievements
             </p>
 
-            {/* Credit cards */}
+            {/* Credit cards (Selected Semester) */}
 
             <div
               style={{
                 display: 'grid',
                 gridTemplateColumns:
-                  'repeat(auto-fit,minmax(220px,1fr))',
+                  'repeat(auto-fit,minmax(200px,1fr))',
                 gap: 16,
                 marginBottom: 24,
               }}
@@ -1693,7 +1739,7 @@ const submitEventCompletion = async (e) => {
                     marginBottom: 10,
                   }}
                 >
-                  UE Credits
+                  UE Credits Completed
                 </div>
 
                 <div
@@ -1703,7 +1749,7 @@ const submitEventCompletion = async (e) => {
                     color: '#3b82f6',
                   }}
                 >
-                  {totalUECredits}
+                  {semesterUECredits}
                 </div>
 
                 <div
@@ -1713,7 +1759,9 @@ const submitEventCompletion = async (e) => {
                     marginTop: 4,
                   }}
                 >
-                  University Elective
+                  {policyConfigured
+                    ? `Limit: ${performance.ueLimit} • ${performance.remainingUECredits} remaining`
+                    : 'No semester limit set'}
                 </div>
               </div>
 
@@ -1735,7 +1783,7 @@ const submitEventCompletion = async (e) => {
                     marginBottom: 10,
                   }}
                 >
-                  EE Credits
+                  EE Credits Completed
                 </div>
 
                 <div
@@ -1745,7 +1793,7 @@ const submitEventCompletion = async (e) => {
                     color: '#8b5cf6',
                   }}
                 >
-                  {totalEECredits}
+                  {semesterEECredits}
                 </div>
 
                 <div
@@ -1755,7 +1803,53 @@ const submitEventCompletion = async (e) => {
                     marginTop: 4,
                   }}
                 >
-                  Engineering Elective
+                  {policyConfigured
+                    ? `Limit: ${performance.eeLimit} • ${performance.remainingEECredits} remaining`
+                    : 'No semester limit set'}
+                </div>
+              </div>
+
+              {/* Completed Total */}
+
+              <div
+                style={{
+                  background: '#111',
+                  border:
+                    '1px solid rgba(245,158,11,0.25)',
+                  borderRadius: 16,
+                  padding: 24,
+                }}
+              >
+                <div
+                  style={{
+                    color: '#888',
+                    fontSize: 13,
+                    marginBottom: 10,
+                  }}
+                >
+                  Total Completed
+                </div>
+
+                <div
+                  style={{
+                    fontSize: 34,
+                    fontWeight: 800,
+                    color: '#f59e0b',
+                  }}
+                >
+                  {semesterCreditsUsed}
+                </div>
+
+                <div
+                  style={{
+                    color: '#666',
+                    fontSize: 12,
+                    marginTop: 4,
+                  }}
+                >
+                  {policyConfigured
+                    ? `${performance.semester} • ${semesterMaxCredits} max`
+                    : `${performance.semester}`}
                 </div>
               </div>
 
@@ -1784,10 +1878,10 @@ const submitEventCompletion = async (e) => {
                   style={{
                     fontSize: 34,
                     fontWeight: 800,
-                    color: '#22c55e',
+                    color: policyConfigured ? '#22c55e' : '#666',
                   }}
                 >
-                  {remainingCredits}
+                  {policyConfigured ? remainingCredits : '—'}
                 </div>
 
                 <div
@@ -1797,7 +1891,9 @@ const submitEventCompletion = async (e) => {
                     marginTop: 4,
                   }}
                 >
-                  Available for events • {performance.semesterMaxCredits} maximum
+                  {policyConfigured
+                    ? `Available out of ${semesterMaxCredits} max`
+                    : 'Waiting for admin policy'}
                 </div>
               </div>
             </div>
@@ -1834,22 +1930,27 @@ const submitEventCompletion = async (e) => {
                 </span>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  {performance.availablePolicies?.length > 1 && (
+                  {semesterOptions.length > 0 && (
                     <select
                       value={performance.semester}
-                      onChange={(e) => fetchPerformance(e.target.value)}
+                      onChange={(e) => {
+                        setSelectedSemester(e.target.value);
+                        fetchPerformance(e.target.value);
+                      }}
                       style={{
                         background: '#0d0d0d',
                         color: '#fff',
                         border: '1px solid #2d2d2d',
                         borderRadius: 8,
-                        padding: '4px 10px',
+                        padding: '6px 12px',
                         fontSize: 12,
+                        cursor: 'pointer',
                       }}
                     >
-                      {performance.availablePolicies.map((p) => (
-                        <option key={p.semester} value={p.semester}>
-                          {p.semester}
+                      {semesterOptions.map((s) => (
+                        <option key={s.semester} value={s.semester}>
+                          {s.semester}
+                          {s.configured === false ? ' (No Policy)' : ''}
                         </option>
                       ))}
                     </select>
@@ -1861,7 +1962,9 @@ const submitEventCompletion = async (e) => {
                       fontSize: 13,
                     }}
                   >
-                    {semesterCreditsUsed} / {semesterMaxCredits}
+                    {policyConfigured
+                      ? `${semesterCreditsUsed} / ${semesterMaxCredits}`
+                      : `${semesterCreditsUsed} completed`}
                   </span>
                 </div>
               </div>
@@ -1876,15 +1979,19 @@ const submitEventCompletion = async (e) => {
               >
                 <div
                   style={{
-                    width: `${Math.min(
-                      100,
-                      semesterMaxCredits > 0
-                        ? (semesterCreditsUsed / semesterMaxCredits) * 100
+                    width: `${
+                      policyConfigured && semesterMaxCredits > 0
+                        ? Math.min(
+                            100,
+                            (semesterCreditsUsed / semesterMaxCredits) * 100
+                          )
                         : 0
-                    )}%`,
+                    }%`,
                     height: '100%',
                     background:
-                      'linear-gradient(90deg,#3b82f6,#8b5cf6)',
+                      semesterCreditsUsed > semesterMaxCredits && policyConfigured
+                        ? '#ef4444'
+                        : 'linear-gradient(90deg,#3b82f6,#8b5cf6)',
                     borderRadius: 20,
                     transition: 'width 0.5s ease',
                   }}
@@ -1892,10 +1999,16 @@ const submitEventCompletion = async (e) => {
               </div>
 
               <p style={{ color: '#888', fontSize: 12, marginTop: 10 }}>
-                UE: {performance.earnedUECredits} / {performance.ueLimit} • EE: {performance.earnedEECredits} / {performance.eeLimit} • Remaining total allowance: {remainingCredits}
+                {policyConfigured
+                  ? `UE: ${semesterUECredits} / ${performance.ueLimit} (${performance.remainingUECredits} left) • EE: ${semesterEECredits} / ${performance.eeLimit} (${performance.remainingEECredits} left) • Remaining total: ${remainingCredits}`
+                  : 'The administrator has not configured a credit policy for this semester yet.'}
               </p>
 
-              {semesterCreditsUsed > semesterMaxCredits && (
+              <p style={{ color: '#666', fontSize: 11, marginTop: 6 }}>
+                All semesters combined (approved): {totalUECredits} UE • {totalEECredits} EE • {totalCredits} Total
+              </p>
+
+              {policyConfigured && semesterCreditsUsed > semesterMaxCredits && (
                 <p
                   style={{
                     color: '#ef4444',
@@ -1903,12 +2016,100 @@ const submitEventCompletion = async (e) => {
                     marginTop: 10,
                   }}
                 >
-                  ⚠️ Your projected credits
-                  exceed the configured semester
+                  ⚠️ Your completed credits exceed the configured semester
                   maximum.
                 </p>
               )}
             </div>
+
+            {/* Per-semester summary breakdown */}
+
+            {performance.semesterSummaries?.length > 0 && (
+              <div
+                style={{
+                  background: '#111',
+                  border: '1px solid #1a1a1a',
+                  borderRadius: 16,
+                  padding: 24,
+                  marginBottom: 24,
+                }}
+              >
+                <h2
+                  style={{
+                    fontSize: 16,
+                    fontWeight: 600,
+                    color: '#fff',
+                    marginBottom: 14,
+                  }}
+                >
+                  Semester-Wise Credit Breakdown
+                </h2>
+
+                <div style={{ overflowX: 'auto' }}>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'collapse',
+                      fontSize: 13,
+                      minWidth: 560,
+                    }}
+                  >
+                    <thead>
+                      <tr style={{ borderBottom: '1px solid #222', color: '#888', textAlign: 'left' }}>
+                        <th style={{ padding: '10px 12px' }}>Semester</th>
+                        <th style={{ padding: '10px 12px' }}>UE (Completed / Max)</th>
+                        <th style={{ padding: '10px 12px' }}>EE (Completed / Max)</th>
+                        <th style={{ padding: '10px 12px' }}>Total (Completed / Max)</th>
+                        <th style={{ padding: '10px 12px' }}>Remaining</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {performance.semesterSummaries.map((s) => {
+                        const isSelected = s.semester === performance.semester;
+                        return (
+                          <tr
+                            key={s.semester}
+                            onClick={() => {
+                              setSelectedSemester(s.semester);
+                              fetchPerformance(s.semester);
+                            }}
+                            style={{
+                              borderBottom: '1px solid #1a1a1a',
+                              cursor: 'pointer',
+                              background: isSelected
+                                ? 'rgba(59,130,246,0.08)'
+                                : 'transparent',
+                            }}
+                          >
+                            <td style={{ padding: '12px', color: '#fff', fontWeight: isSelected ? 700 : 500 }}>
+                              {s.semester}
+                            </td>
+                            <td style={{ padding: '12px', color: '#3b82f6' }}>
+                              {s.configured
+                                ? `${s.earnedUECredits} / ${s.ueLimit} (${s.remainingUECredits} left)`
+                                : `${s.earnedUECredits} / —`}
+                            </td>
+                            <td style={{ padding: '12px', color: '#8b5cf6' }}>
+                              {s.configured
+                                ? `${s.earnedEECredits} / ${s.eeLimit} (${s.remainingEECredits} left)`
+                                : `${s.earnedEECredits} / —`}
+                            </td>
+                            <td style={{ padding: '12px', color: '#f59e0b' }}>
+                              {s.configured
+                                ? `${s.earnedEventCredits} / ${s.maxCredits}`
+                                : `${s.earnedEventCredits} / —`}
+                            </td>
+                            <td style={{ padding: '12px', color: s.configured ? '#22c55e' : '#666', fontWeight: 600 }}>
+                              {s.configured ? s.remainingEventCredits : 'Policy not set'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
 
             {/* Certificates */}
 
