@@ -14,6 +14,7 @@ const {
   verifyAchievement,
   getCreditPolicy,
   updateCreditPolicy,
+  deleteCreditPolicy,
   getAllUsers,
   createUser,
   updateUser,
@@ -180,6 +181,13 @@ router.put(
   protect,
   adminOnly,
   updateCreditPolicy
+);
+
+router.delete(
+  '/credit-policy/:id',
+  protect,
+  adminOnly,
+  deleteCreditPolicy
 );
 // User management — admin only
 router.get('/users', protect, adminOnly, getAllUsers);

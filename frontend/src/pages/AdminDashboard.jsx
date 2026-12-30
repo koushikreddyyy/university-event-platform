@@ -217,6 +217,8 @@ const fetchPolicy = async (preferredSemester) => {
         ueLimit: Number(existingPolicy.ueLimit ?? 0),
         eeLimit: Number(existingPolicy.eeLimit ?? 0),
       });
+    } else {
+      setPolicy(emptyPolicy);
     }
   } catch (err) {
     console.error('Failed to fetch credit policies:', err);
@@ -526,6 +528,31 @@ const fetchPolicy = async (preferredSemester) => {
       );
     } finally {
       setSavingPolicy(false);
+    }
+  };
+
+  const deletePolicy = async (policyItem) => {
+    if (!policyItem?._id) return;
+    if (
+      !window.confirm(
+        `Remove the credit policy for "${policyItem.semester}"? Students will no longer see limits for this semester.`
+      )
+    ) {
+      return;
+    }
+
+    try {
+      const res = await api.delete(`/admin/credit-policy/${policyItem._id}`);
+      toast.success(
+        res.data?.message || `Removed policy for ${policyItem.semester}`
+      );
+      const nextPreferred =
+        policy.semester === policyItem.semester ? '' : policy.semester;
+      await fetchPolicy(nextPreferred);
+    } catch (err) {
+      toast.error(
+        err.response?.data?.message || 'Failed to remove credit policy'
+      );
     }
   };
 
@@ -2774,15 +2801,43 @@ const fetchPolicy = async (preferredSemester) => {
                         display: 'flex',
                         justifyContent: 'space-between',
                         alignItems: 'center',
+                        gap: 12,
                         cursor: 'pointer',
                       }}
                     >
                       <span style={{ color: '#fff', fontWeight: 600 }}>
                         {p.semester}
                       </span>
-                      <span style={{ color: '#888', fontSize: 13 }}>
-                        Max: {p.maxCredits} • UE: {p.ueLimit} • EE: {p.eeLimit}
-                      </span>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 12,
+                        }}
+                      >
+                        <span style={{ color: '#888', fontSize: 13 }}>
+                          Max: {p.maxCredits} • UE: {p.ueLimit} • EE: {p.eeLimit}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deletePolicy(p);
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            background: 'rgba(239,68,68,0.12)',
+                            border: '1px solid rgba(239,68,68,0.35)',
+                            color: '#ef4444',
+                            borderRadius: 8,
+                            cursor: 'pointer',
+                            fontSize: 12,
+                            fontWeight: 600,
+                          }}
+                        >
+                          Remove
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>

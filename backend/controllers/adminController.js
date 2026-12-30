@@ -654,6 +654,48 @@ const updateCreditPolicy = async (req, res) => {
     });
   }
 };
+
+// ============================================================
+// DELETE A SEMESTER CREDIT POLICY
+// ============================================================
+
+const deleteCreditPolicy = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid credit policy ID',
+      });
+    }
+
+    const deleted = await CreditPolicy.findByIdAndDelete(id);
+
+    if (!deleted) {
+      return res.status(404).json({
+        success: false,
+        message: 'Credit policy not found',
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Credit policy for ${deleted.semester} removed successfully`,
+      deletedPolicy: {
+        _id: deleted._id,
+        semester: deleted.semester,
+      },
+    });
+  } catch (error) {
+    console.error('Delete credit policy error:', error);
+
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to delete credit policy',
+    });
+  }
+};
 // ============================================================
 // ADMIN: GET ALL USERS
 // ============================================================
@@ -1247,6 +1289,7 @@ module.exports = {
   verifyAchievement,
   getCreditPolicy,
   updateCreditPolicy,
+  deleteCreditPolicy,
   getAllUsers,
   createUser,
   updateUser,
