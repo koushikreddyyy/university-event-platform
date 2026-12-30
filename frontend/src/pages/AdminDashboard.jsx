@@ -92,6 +92,8 @@ export default function AdminDashboard() {
   const [policy, setPolicy] = useState(emptyPolicy);
   const [policies, setPolicies] = useState([]);
   const [savingPolicy, setSavingPolicy] = useState(false);
+  const [deletingPolicyId, setDeletingPolicyId] = useState(null);
+  const [confirmDeletePolicyId, setConfirmDeletePolicyId] = useState(null);
   const [rejectingAchievement, setRejectingAchievement] = useState(null);
   const [rejectionReason, setRejectionReason] = useState('');
 
@@ -532,20 +534,19 @@ const fetchPolicy = async (preferredSemester) => {
   };
 
   const deletePolicy = async (policyItem) => {
-    if (!policyItem?._id) return;
-    if (
-      !window.confirm(
-        `Remove the credit policy for "${policyItem.semester}"? Students will no longer see limits for this semester.`
-      )
-    ) {
+    if (!policyItem?._id) {
+      toast.error('Cannot remove this policy because its ID is missing');
       return;
     }
+
+    setDeletingPolicyId(policyItem._id);
 
     try {
       const res = await api.delete(`/admin/credit-policy/${policyItem._id}`);
       toast.success(
         res.data?.message || `Removed policy for ${policyItem.semester}`
       );
+      setConfirmDeletePolicyId(null);
       const nextPreferred =
         policy.semester === policyItem.semester ? '' : policy.semester;
       await fetchPolicy(nextPreferred);
@@ -553,6 +554,8 @@ const fetchPolicy = async (preferredSemester) => {
       toast.error(
         err.response?.data?.message || 'Failed to remove credit policy'
       );
+    } finally {
+      setDeletingPolicyId(null);
     }
   };
 
@@ -937,7 +940,11 @@ const fetchPolicy = async (preferredSemester) => {
             <motion.button
               key={item.id}
               whileHover={{ x: 4 }}
-              onClick={() => setTab(item.id)}
+              onClick={() => {
+                setTab(item.id);
+                if (item.id === 'feedback') fetchFeedback();
+                if (item.id === 'policy') fetchPolicy();
+              }}
               style={{
                 width: '100%',
                 padding: '12px 24px',
@@ -2747,99 +2754,234 @@ const fetchPolicy = async (preferredSemester) => {
                   </div>
                 </div>
 
-                <motion.button
-                  whileHover={{ scale: 1.02 }}
-                  type="submit"
-                  disabled={savingPolicy}
-                  style={{
-                    width: '100%',
-                    marginTop: 20,
-                    padding: 13,
-                    background:
-                      'linear-gradient(135deg, #3b82f6, #6366f1)',
-                    border: 'none',
-                    color: '#fff',
-                    borderRadius: 9,
-                    cursor: 'pointer',
-                    fontSize: 14,
-                    fontWeight: 600,
-                    opacity: savingPolicy ? 0.6 : 1,
-                  }}
-                >
-                  {savingPolicy
-                    ? 'Saving...'
-                    : '💾 Save Credit Policy'}
-                </motion.button>
+                {(() => {
+                  const activeSavedPolicy = policies.find(
+                    (p) => p.semester === policy.semester
+                  );
+                  const isConfirmingActive =
+                    activeSavedPolicy &&
+                    confirmDeletePolicyId === activeSavedPolicy._id;
+
+                  return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: 12,
+                        marginTop: 20,
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <motion.button
+                        whileHover={{ scale: 1.02 }}
+                        type="submit"
+                        disabled={savingPolicy}
+                        style={{
+                          flex: 1,
+                          minWidth: 180,
+                          padding: 13,
+                          background:
+                            'linear-gradient(135deg, #3b82f6, #6366f1)',
+                          border: 'none',
+                          color: '#fff',
+                          borderRadius: 9,
+                          cursor: 'pointer',
+                          fontSize: 14,
+                          fontWeight: 600,
+                          opacity: savingPolicy ? 0.6 : 1,
+                        }}
+                      >
+                        {savingPolicy
+                          ? 'Saving...'
+                          : '💾 Save Credit Policy'}
+                      </motion.button>
+
+                      {activeSavedPolicy &&
+                        (isConfirmingActive ? (
+                          <div style={{ display: 'flex', gap: 8 }}>
+                            <button
+                              type="button"
+                              disabled={
+                                deletingPolicyId === activeSavedPolicy._id
+                              }
+                              onClick={() => deletePolicy(activeSavedPolicy)}
+                              style={{
+                                padding: '13px 16px',
+                                background: '#ef4444',
+                                border: 'none',
+                                color: '#fff',
+                                borderRadius: 9,
+                                cursor: 'pointer',
+                                fontSize: 13,
+                                fontWeight: 600,
+                                opacity:
+                                  deletingPolicyId === activeSavedPolicy._id
+                                    ? 0.6
+                                    : 1,
+                              }}
+                            >
+                              {deletingPolicyId === activeSavedPolicy._id
+                                ? 'Removing...'
+                                : 'Confirm Remove'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeletePolicyId(null)}
+                              style={{
+                                padding: '13px 14px',
+                                background: 'transparent',
+                                border: '1px solid #333',
+                                color: '#aaa',
+                                borderRadius: 9,
+                                cursor: 'pointer',
+                                fontSize: 13,
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setConfirmDeletePolicyId(activeSavedPolicy._id)
+                            }
+                            style={{
+                              padding: '13px 18px',
+                              background: 'rgba(239,68,68,0.12)',
+                              border: '1px solid rgba(239,68,68,0.4)',
+                              color: '#ef4444',
+                              borderRadius: 9,
+                              cursor: 'pointer',
+                              fontSize: 13,
+                              fontWeight: 600,
+                            }}
+                          >
+                            🗑 Remove Policy
+                          </button>
+                        ))}
+                    </div>
+                  );
+                })()}
               </form>
             </div>
 
             {policies.length > 0 && (
               <div style={{ maxWidth: 700, marginTop: 24 }}>
                 <h2 style={{ color: '#fff', fontSize: 16, marginBottom: 12 }}>
-                  Saved Semester Policies
+                  Saved Semester Policies ({policies.length})
                 </h2>
                 <div style={{ display: 'grid', gap: 10 }}>
-                  {policies.map((p) => (
-                    <div
-                      key={p._id || p.semester}
-                      onClick={() =>
-                        setPolicy({
-                          semester: p.semester,
-                          maxCredits: Number(p.maxCredits ?? 0),
-                          ueLimit: Number(p.ueLimit ?? 0),
-                          eeLimit: Number(p.eeLimit ?? 0),
-                        })
-                      }
-                      style={{
-                        background: '#111',
-                        border:
-                          policy.semester === p.semester
-                            ? '1px solid #3b82f6'
-                            : '1px solid #1a1a1a',
-                        borderRadius: 12,
-                        padding: '14px 18px',
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 12,
-                        cursor: 'pointer',
-                      }}
-                    >
-                      <span style={{ color: '#fff', fontWeight: 600 }}>
-                        {p.semester}
-                      </span>
+                  {policies.map((p) => {
+                    const isConfirming = confirmDeletePolicyId === p._id;
+                    const isDeleting = deletingPolicyId === p._id;
+                    return (
                       <div
+                        key={p._id || p.semester}
+                        onClick={() => {
+                          setPolicy({
+                            semester: p.semester,
+                            maxCredits: Number(p.maxCredits ?? 0),
+                            ueLimit: Number(p.ueLimit ?? 0),
+                            eeLimit: Number(p.eeLimit ?? 0),
+                          });
+                          setConfirmDeletePolicyId(null);
+                        }}
                         style={{
+                          background: '#111',
+                          border:
+                            policy.semester === p.semester
+                              ? '1px solid #3b82f6'
+                              : '1px solid #1a1a1a',
+                          borderRadius: 12,
+                          padding: '14px 18px',
                           display: 'flex',
+                          justifyContent: 'space-between',
                           alignItems: 'center',
                           gap: 12,
+                          flexWrap: 'wrap',
+                          cursor: 'pointer',
                         }}
                       >
-                        <span style={{ color: '#888', fontSize: 13 }}>
-                          Max: {p.maxCredits} • UE: {p.ueLimit} • EE: {p.eeLimit}
+                        <span style={{ color: '#fff', fontWeight: 600 }}>
+                          {p.semester}
                         </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deletePolicy(p);
-                          }}
+                        <div
                           style={{
-                            padding: '6px 12px',
-                            background: 'rgba(239,68,68,0.12)',
-                            border: '1px solid rgba(239,68,68,0.35)',
-                            color: '#ef4444',
-                            borderRadius: 8,
-                            cursor: 'pointer',
-                            fontSize: 12,
-                            fontWeight: 600,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 10,
                           }}
                         >
-                          Remove
-                        </button>
+                          <span style={{ color: '#888', fontSize: 13 }}>
+                            Max: {p.maxCredits} • UE: {p.ueLimit} • EE: {p.eeLimit}
+                          </span>
+                          {isConfirming ? (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isDeleting}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  deletePolicy(p);
+                                }}
+                                style={{
+                                  padding: '6px 12px',
+                                  background: '#ef4444',
+                                  border: 'none',
+                                  color: '#fff',
+                                  borderRadius: 8,
+                                  cursor: 'pointer',
+                                  fontSize: 12,
+                                  fontWeight: 600,
+                                  opacity: isDeleting ? 0.6 : 1,
+                                }}
+                              >
+                                {isDeleting ? 'Removing...' : 'Confirm'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setConfirmDeletePolicyId(null);
+                                }}
+                                style={{
+                                  padding: '6px 10px',
+                                  background: 'transparent',
+                                  border: '1px solid #333',
+                                  color: '#aaa',
+                                  borderRadius: 8,
+                                  cursor: 'pointer',
+                                  fontSize: 12,
+                                }}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setConfirmDeletePolicyId(p._id);
+                              }}
+                              style={{
+                                padding: '6px 12px',
+                                background: 'rgba(239,68,68,0.14)',
+                                border: '1px solid rgba(239,68,68,0.45)',
+                                color: '#ef4444',
+                                borderRadius: 8,
+                                cursor: 'pointer',
+                                fontSize: 12,
+                                fontWeight: 600,
+                              }}
+                            >
+                              Remove
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -2850,27 +2992,54 @@ const fetchPolicy = async (preferredSemester) => {
 
         {tab === 'feedback' && (
           <div>
-            <h1
+            <div
               style={{
-                fontSize: 28,
-                fontWeight: 700,
-                marginBottom: 8,
-                color: '#fff',
-              }}
-            >
-              Feedback Monitor
-            </h1>
-
-            <p
-              style={{
-                color: '#666',
-                fontSize: 13,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
                 marginBottom: 24,
               }}
             >
-              Monitor student feedback across
-              university events.
-            </p>
+              <div>
+                <h1
+                  style={{
+                    fontSize: 28,
+                    fontWeight: 700,
+                    marginBottom: 8,
+                    color: '#fff',
+                  }}
+                >
+                  Feedback Monitor
+                </h1>
+
+                <p
+                  style={{
+                    color: '#666',
+                    fontSize: 13,
+                  }}
+                >
+                  Monitor student feedback across university events.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={fetchFeedback}
+                style={{
+                  padding: '9px 16px',
+                  background: '#1a1a1a',
+                  border: '1px solid #333',
+                  color: '#fff',
+                  borderRadius: 8,
+                  cursor: 'pointer',
+                  fontSize: 13,
+                }}
+              >
+                ↻ Refresh
+              </button>
+            </div>
 
             {feedback.length === 0 ? (
               <EmptyState
@@ -2929,6 +3098,13 @@ const fetchPolicy = async (preferredSemester) => {
                           •{' '}
                           {f.student?.email ||
                             ''}
+                          {f.createdAt
+                            ? ` • ${new Date(f.createdAt).toLocaleDateString('en-IN', {
+                                day: 'numeric',
+                                month: 'short',
+                                year: 'numeric',
+                              })}`
+                            : ''}
                         </p>
                       </div>
 

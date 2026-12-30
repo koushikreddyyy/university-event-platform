@@ -1,6 +1,7 @@
 const Registration = require('../models/Registration');
 const Event = require('../models/Event');
 const User = require('../models/User');
+const Feedback = require('../models/Feedback');
 
 
 // ============================================================
@@ -327,10 +328,26 @@ const getMyRegistrations = async (req, res) => {
         )
         .sort({ createdAt: -1 });
 
+    const feedbacks = await Feedback.find({ student: studentId }).select(
+      'registration event overallRating contentRating organizationRating likedMost improvements suggestions createdAt'
+    );
+    const feedbackByReg = new Map(
+      feedbacks.map((fb) => [String(fb.registration), fb])
+    );
+
+    const enrichedRegistrations = registrations.map((reg) => {
+      const fb = feedbackByReg.get(String(reg._id)) || null;
+      return {
+        ...reg.toObject(),
+        feedbackSubmitted: Boolean(fb),
+        feedback: fb,
+      };
+    });
+
     return res.status(200).json({
       success: true,
-      count: registrations.length,
-      registrations,
+      count: enrichedRegistrations.length,
+      registrations: enrichedRegistrations,
     });
 
   } catch (error) {

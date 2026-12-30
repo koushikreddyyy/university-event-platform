@@ -103,6 +103,7 @@ export default function StudentDashboard() {
   });
 
   const [showFeedback, setShowFeedback] = useState(null);
+  const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
   /* -------------------------------------------------------
      Student performance state
@@ -451,10 +452,32 @@ const [achievementForm, setAchievementForm] = useState({
      Feedback
   ------------------------------------------------------- */
 
+  const resetFeedbackForm = () => {
+    setFeedbackForm({
+      overallRating: 0,
+      contentRating: 0,
+      organizationRating: 0,
+      suggestions: '',
+      likedMost: '',
+      improvements: '',
+    });
+  };
+
   const submitFeedback = async (
     eventId,
     registrationId
   ) => {
+    if (
+      !feedbackForm.overallRating ||
+      !feedbackForm.contentRating ||
+      !feedbackForm.organizationRating
+    ) {
+      toast.error('Please rate all 3 categories (1 to 5 stars)');
+      return;
+    }
+
+    setSubmittingFeedback(true);
+
     try {
       await api.post(
         `/registrations/${registrationId}/feedback`,
@@ -469,20 +492,15 @@ const [achievementForm, setAchievementForm] = useState({
       );
 
       setShowFeedback(null);
-
-      setFeedbackForm({
-        overallRating: 0,
-        contentRating: 0,
-        organizationRating: 0,
-        suggestions: '',
-        likedMost: '',
-        improvements: '',
-      });
+      resetFeedbackForm();
+      await fetchMyRegistrations();
     } catch (err) {
       toast.error(
         err.response?.data?.message ||
           'Failed to submit feedback'
       );
+    } finally {
+      setSubmittingFeedback(false);
     }
   };
 
@@ -912,6 +930,11 @@ const submitEventCompletion = async (e) => {
               id: 'achievements',
               icon: '🏆',
               label: 'Achievements',
+            },
+            {
+              id: 'feedback',
+              icon: '⭐',
+              label: 'Feedback',
             },
             {
               id: 'profile',
@@ -1627,15 +1650,31 @@ const submitEventCompletion = async (e) => {
     </motion.button>
   );
 })()}
-                      {reg.event?.status ===
-                        'Completed' && (
+                      {reg.feedbackSubmitted ? (
+                        <button
+                          type="button"
+                          disabled
+                          style={{
+                            flex: 1,
+                            padding: 8,
+                            background: '#1a2e1a',
+                            border: '1px solid #22c55e44',
+                            color: '#22c55e',
+                            borderRadius: 8,
+                            fontSize: 12,
+                          }}
+                        >
+                          ✓ Feedback Submitted
+                        </button>
+                      ) : (
                         <motion.button
                           whileHover={{
                             scale: 1.02,
                           }}
-                          onClick={() =>
-                            setShowFeedback(reg)
-                          }
+                          onClick={() => {
+                            resetFeedbackForm();
+                            setShowFeedback(reg);
+                          }}
                           style={{
                             flex: 1,
                             padding: 8,
@@ -2371,6 +2410,265 @@ const submitEventCompletion = async (e) => {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {/* =================================================
+            FEEDBACK
+        ================================================= */}
+
+        {tab === 'feedback' && (
+          <div>
+            <h1
+              style={{
+                fontSize: 28,
+                fontWeight: 700,
+                marginBottom: 8,
+              }}
+            >
+              Event Feedback
+            </h1>
+
+            <p
+              style={{
+                color: '#888',
+                marginBottom: 24,
+              }}
+            >
+              Share your feedback on events you registered for. Admins view your
+              responses in the Feedback Monitor.
+            </p>
+
+            {myRegistrations.length === 0 ? (
+              <div
+                style={{
+                  background: '#111',
+                  border: '1px solid #1a1a1a',
+                  borderRadius: 16,
+                  padding: 60,
+                  textAlign: 'center',
+                  color: '#888',
+                }}
+              >
+                <div style={{ fontSize: 42, marginBottom: 12 }}>⭐</div>
+                <p>
+                  No registered events yet. Register for an event in Browse
+                  Events to submit feedback.
+                </p>
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gap: 24 }}>
+                <div>
+                  <h2
+                    style={{
+                      fontSize: 16,
+                      fontWeight: 600,
+                      color: '#fff',
+                      marginBottom: 12,
+                    }}
+                  >
+                    Pending Feedback
+                  </h2>
+
+                  {myRegistrations.filter((reg) => !reg.feedbackSubmitted)
+                    .length === 0 ? (
+                    <div
+                      style={{
+                        background: '#111',
+                        border: '1px solid #1a1a1a',
+                        borderRadius: 14,
+                        padding: 24,
+                        color: '#888',
+                        fontSize: 13,
+                      }}
+                    >
+                      You have submitted feedback for all your registered events.
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns:
+                          'repeat(auto-fill, minmax(300px, 1fr))',
+                        gap: 16,
+                      }}
+                    >
+                      {myRegistrations
+                        .filter((reg) => !reg.feedbackSubmitted)
+                        .map((reg) => (
+                          <div
+                            key={reg._id}
+                            style={{
+                              background: '#111',
+                              border: '1px solid #1a1a1a',
+                              borderRadius: 14,
+                              padding: 20,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              justifyContent: 'space-between',
+                              gap: 14,
+                            }}
+                          >
+                            <div>
+                              <h3
+                                style={{
+                                  fontSize: 15,
+                                  fontWeight: 600,
+                                  color: '#fff',
+                                  marginBottom: 6,
+                                }}
+                              >
+                                {reg.event?.title || 'Event'}
+                              </h3>
+                              <p style={{ fontSize: 12, color: '#888' }}>
+                                📅 {formatDate(reg.event?.startDateTime)} • 📍{' '}
+                                {reg.event?.venueName || 'Campus'}
+                              </p>
+                            </div>
+
+                            <motion.button
+                              whileHover={{ scale: 1.02 }}
+                              onClick={() => {
+                                resetFeedbackForm();
+                                setShowFeedback(reg);
+                              }}
+                              style={{
+                                width: '100%',
+                                padding: 10,
+                                background:
+                                  'linear-gradient(135deg,#f59e0b,#d97706)',
+                                border: 'none',
+                                color: '#fff',
+                                borderRadius: 8,
+                                cursor: 'pointer',
+                                fontSize: 13,
+                                fontWeight: 600,
+                              }}
+                            >
+                              ⭐ Give Feedback
+                            </motion.button>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+                </div>
+
+                {myRegistrations.some((reg) => reg.feedbackSubmitted) && (
+                  <div>
+                    <h2
+                      style={{
+                        fontSize: 16,
+                        fontWeight: 600,
+                        color: '#fff',
+                        marginBottom: 12,
+                      }}
+                    >
+                      Submitted Feedback
+                    </h2>
+
+                    <div style={{ display: 'grid', gap: 12 }}>
+                      {myRegistrations
+                        .filter((reg) => reg.feedbackSubmitted && reg.feedback)
+                        .map((reg) => (
+                          <div
+                            key={reg._id}
+                            style={{
+                              background: '#111',
+                              border: '1px solid #1a1a1a',
+                              borderRadius: 14,
+                              padding: 20,
+                            }}
+                          >
+                            <div
+                              style={{
+                                display: 'flex',
+                                justifyContent: 'space-between',
+                                alignItems: 'center',
+                                gap: 12,
+                                flexWrap: 'wrap',
+                                marginBottom: 8,
+                              }}
+                            >
+                              <h3
+                                style={{
+                                  fontSize: 15,
+                                  fontWeight: 600,
+                                  color: '#fff',
+                                }}
+                              >
+                                {reg.event?.title || 'Event'}
+                              </h3>
+                              <span
+                                style={{
+                                  color: '#f59e0b',
+                                  fontSize: 13,
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {'★'.repeat(reg.feedback.overallRating || 0)}
+                                {'☆'.repeat(
+                                  Math.max(
+                                    0,
+                                    5 - (reg.feedback.overallRating || 0)
+                                  )
+                                )}
+                              </span>
+                            </div>
+
+                            <p
+                              style={{
+                                fontSize: 12,
+                                color: '#888',
+                                marginBottom: 8,
+                              }}
+                            >
+                              Content: {reg.feedback.contentRating}/5 •
+                              Organization: {reg.feedback.organizationRating}/5
+                              {reg.feedback.createdAt
+                                ? ` • ${formatDate(reg.feedback.createdAt)}`
+                                : ''}
+                            </p>
+
+                            {reg.feedback.likedMost && (
+                              <p
+                                style={{
+                                  fontSize: 13,
+                                  color: '#bbb',
+                                  marginBottom: 4,
+                                }}
+                              >
+                                Liked most: {reg.feedback.likedMost}
+                              </p>
+                            )}
+                            {reg.feedback.improvements && (
+                              <p
+                                style={{
+                                  fontSize: 13,
+                                  color: '#999',
+                                  marginBottom: 4,
+                                }}
+                              >
+                                Improvements: {reg.feedback.improvements}
+                              </p>
+                            )}
+                            {reg.feedback.suggestions && (
+                              <p
+                                style={{
+                                  fontSize: 13,
+                                  color: '#888',
+                                  fontStyle: 'italic',
+                                }}
+                              >
+                                "{reg.feedback.suggestions}"
+                              </p>
+                            )}
+                          </div>
+                        ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
@@ -3288,6 +3586,7 @@ const submitEventCompletion = async (e) => {
                     )
                   }
                   disabled={
+                    submittingFeedback ||
                     !feedbackForm.overallRating ||
                     !feedbackForm.contentRating ||
                     !feedbackForm.organizationRating
@@ -3301,21 +3600,34 @@ const submitEventCompletion = async (e) => {
                     color: '#fff',
                     borderRadius: 8,
                     cursor:
-                      'pointer',
+                      submittingFeedback ||
+                      !feedbackForm.overallRating ||
+                      !feedbackForm.contentRating ||
+                      !feedbackForm.organizationRating
+                        ? 'not-allowed'
+                        : 'pointer',
+                    opacity:
+                      submittingFeedback ||
+                      !feedbackForm.overallRating ||
+                      !feedbackForm.contentRating ||
+                      !feedbackForm.organizationRating
+                        ? 0.5
+                        : 1,
                     fontSize: 14,
                     fontWeight: 600,
                   }}
                 >
-                  Submit Feedback
+                  {submittingFeedback ? 'Submitting...' : 'Submit Feedback'}
                 </motion.button>
 
                 <motion.button
                   whileHover={{
                     scale: 1.02,
                   }}
-                  onClick={() =>
-                    setShowFeedback(null)
-                  }
+                  onClick={() => {
+                    setShowFeedback(null);
+                    resetFeedbackForm();
+                  }}
                   style={{
                     padding:
                       '12px 20px',
